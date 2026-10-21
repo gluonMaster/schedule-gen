@@ -1,4 +1,7 @@
-"""Phase 1: managed rental API/model, publication boundaries and restore validation."""
+"""Managed rental model of the JSON editor layer, restore validation and delivered editor code.
+
+The rental API scenarios run on the database API: tests/test_schedule_api*.py.
+"""
 import importlib
 import json
 import sys
@@ -10,7 +13,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from gear_xls import backup_manager, base_schedule_manager, restore_manager, state_manager
+from gear_xls import backup_manager, restore_manager, state_manager
 from gear_xls.generators.html_block_generator import HTMLBlockGenerator
 
 
@@ -25,184 +28,31 @@ def rental(**updates):
 
 
 @pytest.fixture
-def isolated_editor(tmp_path, monkeypatch):
+def isolated_individual_file(tmp_path, monkeypatch):
+    ind_path = tmp_path / "individual_lessons.json"
+    monkeypatch.setattr(state_manager, "INDIVIDUAL_LESSONS_PATH", str(ind_path))
+    monkeypatch.setattr(state_manager, "INDIVIDUAL_LOCK_PATH", str(ind_path) + ".lock")
+    monkeypatch.setattr(state_manager, "SCHEDULE_HTML_PATH", str(tmp_path / "missing.html"))
+    monkeypatch.setattr(state_manager, "_today_local_date", lambda: date(2026, 10, 1))
+    return ind_path
+
+
+@pytest.fixture
+def routes(tmp_path, monkeypatch):
     # Import-time logging/secret-key creation also stays outside the working copy.
     for name in ("gear_xls", "xlsx_initial", "visualiser"):
         (tmp_path / name).mkdir()
     (tmp_path / "gui.py").touch()
     (tmp_path / "gear_xls" / "server_routes.py").touch()
     monkeypatch.setenv("SCHEDGEN_PROJECT_ROOT", str(tmp_path))
-    routes = importlib.import_module("gear_xls.server_routes")
-    routes.app.config.update(TESTING=True)
-    ind_path = tmp_path / "individual_lessons.json"
-    base_path = tmp_path / "base_schedule.json"
-    for module in (state_manager, routes.state_manager):
-        monkeypatch.setattr(module, "INDIVIDUAL_LESSONS_PATH", str(ind_path))
-        monkeypatch.setattr(module, "INDIVIDUAL_LOCK_PATH", str(ind_path) + ".lock")
-        monkeypatch.setattr(module, "SCHEDULE_HTML_PATH", str(tmp_path / "missing.html"))
-        monkeypatch.setattr(module, "_today_local_date", lambda: date(2026, 10, 1))
-    for module in (base_schedule_manager, sys.modules["base_schedule_manager"]):
-        monkeypatch.setattr(module, "BASE_SCHEDULE_PATH", str(base_path))
-        monkeypatch.setattr(module, "BASE_LOCK_PATH", str(base_path) + ".lock")
-    monkeypatch.setattr(routes.lock_manager, "get_lock_status", lambda: {"holder": "operator", "version": 1})
-    monkeypatch.setattr(routes.restore_manager, "get_restore_status", lambda: {
-        "active": False, "recovery_required": False, "generation": 0,
-    })
-    return routes, ind_path, base_path
+    module = importlib.import_module("gear_xls.server_routes")
+    module.app.config.update(TESTING=True)
+    return module
 
 
 def login(client, role):
     with client.session_transaction() as session:
         session.update(login="operator", display_name="Test", role=role)
-
-
-def guard(ind_path, **payload):
-    """Phase 4 markers of a managed write: current revision, fixture lock version, page."""
-    state = json.loads(ind_path.read_text(encoding="utf-8")) if ind_path.exists() else {}
-    return {**payload, "expected_individual_revision": state.get("last_modified"),
-            "lock_version": 1, "expected_html_revision": None}
-
-
-def test_organizer_rental_lifecycle_and_publication_cycles(isolated_editor):
-    routes, ind_path, base_path = isolated_editor
-    with routes.app.test_client() as client:
-        login(client, "organizer")
-        created = client.post("/api/blocks", json=guard(ind_path, **rental()))
-        assert created.status_code == 200
-        block_id = created.json["block"]["id"]
-        revision = None
-        for dates, room, time in [(["2026-10-05"], "1.01", "10:00"), ([], "1.02", "11:00"), ([], "1.02", "11:30")]:
-            updated = client.put(f"/api/blocks/{block_id}", json=guard(
-                ind_path, lesson_type="rental", subject="Vermietung", rental_dates=dates,
-                room=room, start_time=time, end_time="12:30", id="obsolete-client-id",
-            ))
-            assert updated.status_code == 200
-            block = updated.json["block"]
-            assert block["id"] == block_id and block["lesson_type"] == "rental"
-            assert block["rental_dates"] == dates
-            assert block["teacher"] == "" and block["students"] == "Organisation & Kontakt"
-            assert block["notes"] == "Keep this metadata"
-            login(client, "admin")
-            group = rental(subject="Math", lesson_type="group", teacher="Teacher", rental_dates=None)
-            group.pop("rental_dates")
-            publication = client.post("/api/schedule/publish", json=guard(
-                ind_path, blocks=[group, {**block, "block_id": block_id, "source_layer": "individual"}],
-                expected_base_revision=revision,
-            ))
-            assert publication.status_code == 200
-            revision = publication.json["base_revision"]
-            state = client.get("/api/schedule").json
-            assert len(state["individual"]) == 1 and state["individual"][0]["id"] == block_id
-            assert [b["subject"] for b in state["base"]] == ["Math"]
-            login(client, "organizer")
-        assert client.post("/api/schedule/publish", json={"blocks": []}).status_code == 403
-        assert client.put(f"/api/blocks/{block_id}", json=guard(ind_path, lesson_type="group")).status_code == 400
-        assert client.delete(f"/api/blocks/{block_id}", json=guard(ind_path)).status_code == 200
-    assert json.loads(ind_path.read_text(encoding="utf-8"))["blocks"] == []
-    assert len(json.loads(base_path.read_text(encoding="utf-8"))["blocks"]) == 1
-
-
-@pytest.mark.parametrize("role", ["admin", "editor", "organizer", "viewer", "unknown"])
-def test_managed_api_denies_group_and_unknown_type(isolated_editor, role):
-    routes, ind_path, _ = isolated_editor
-    with routes.app.test_client() as client:
-        login(client, role)
-        for kind in ("group", "unknown"):
-            response = client.post("/api/blocks", json=guard(ind_path, **rental(lesson_type=kind)))
-            assert response.status_code == 403 or response.json["error"] == "Forbidden lesson_type"
-    assert state_manager._validate_block(rental(), "unknown") == "Forbidden lesson_type"
-
-
-def test_admin_can_work_with_rental(isolated_editor):
-    routes, ind_path, _ = isolated_editor
-    with routes.app.test_client() as client:
-        login(client, "admin")
-        response = client.post("/api/blocks", json=guard(ind_path, **rental(subject="")))
-        assert response.status_code == 200
-        assert response.json["block"]["subject"] == "Vermietung"
-        assert client.delete("/api/blocks/" + response.json["block"]["id"], json=guard(ind_path)).status_code == 200
-
-
-def test_editor_cannot_create_change_or_delete_rental(isolated_editor):
-    routes, ind_path, _ = isolated_editor
-    lesson = rental(lesson_type="individual", subject="Ind. Mathe", room="1.02")
-    lesson.pop("rental_dates")
-    with routes.app.test_client() as client:
-        login(client, "admin")
-        rental_id = client.post("/api/blocks", json=guard(ind_path, **rental())).json["block"]["id"]
-        lesson_id = client.post("/api/blocks", json=guard(ind_path, **lesson)).json["block"]["id"]
-        login(client, "editor")
-        before = ind_path.read_bytes()
-        assert client.post("/api/blocks", json=guard(ind_path, **rental(room="1.03"))).json[
-            "error"] == "Forbidden lesson_type"
-        assert client.put(f"/api/blocks/{rental_id}", json=guard(ind_path, start_time="10:15")).status_code == 400
-        assert client.delete(f"/api/blocks/{rental_id}", json=guard(ind_path)).status_code == 403
-        assert client.put(f"/api/blocks/{lesson_id}", json=guard(
-            ind_path, lesson_type="rental", subject="Vermietung", rental_dates=[])).status_code == 400
-        assert client.delete("/api/columns", json=guard(ind_path, building="Villa", day="Mo", room="1.01")).json[
-            "code"] == "COLUMN_HAS_RENTAL_BLOCKS"
-        assert ind_path.read_bytes() == before
-        # The editor keeps her own lesson types and columns without rentals.
-        assert client.put(f"/api/blocks/{lesson_id}", json=guard(ind_path, start_time="10:15")).status_code == 200
-        assert client.delete("/api/columns", json=guard(
-            ind_path, building="Villa", day="Mo", room="1.02")).json["blocks_removed"] == 1
-    assert [b["id"] for b in json.loads(ind_path.read_text(encoding="utf-8"))["blocks"]] == [rental_id]
-
-
-def test_organizer_cannot_take_over_teaching_block(isolated_editor):
-    routes, ind_path, _ = isolated_editor
-    with routes.app.test_client() as client:
-        login(client, "admin")
-        response = client.post("/api/blocks", json=guard(ind_path, **rental(lesson_type="individual", subject="Deutsch")))
-        block_id = response.json["block"]["id"]
-        login(client, "organizer")
-        assert client.put(f"/api/blocks/{block_id}", json=guard(ind_path, lesson_type="rental")).status_code == 400
-        assert client.delete(f"/api/blocks/{block_id}", json=guard(ind_path)).status_code == 403
-
-
-def test_organizer_works_with_rental_only(isolated_editor):
-    routes, ind_path, _ = isolated_editor
-    trial = rental(lesson_type="trial", subject="Probe", trial_dates=["2026-10-05"])
-    trial.pop("rental_dates")
-    with routes.app.test_client() as client:
-        login(client, "admin")
-        trial_id = client.post("/api/blocks", json=guard(ind_path, **trial)).json["block"]["id"]
-        login(client, "organizer")
-        before = ind_path.read_bytes()
-        assert client.post("/api/blocks", json=guard(ind_path, **{**trial, "room": "1.02"})).status_code != 200
-        assert client.put(f"/api/blocks/{trial_id}", json=guard(ind_path, room="1.02")).status_code != 200
-        assert client.delete(f"/api/blocks/{trial_id}", json=guard(ind_path)).status_code == 403
-        assert client.post(f"/api/blocks/{trial_id}/convert", json=guard(ind_path)).status_code != 200
-        assert client.delete("/api/columns", json=guard(ind_path, building="Villa", day="Mo", room="1.01")).json[
-            "code"] == "COLUMN_HAS_NON_RENTAL_BLOCKS"
-        assert ind_path.read_bytes() == before
-        assert client.post("/api/blocks", json=guard(ind_path, **rental(room="1.02"))).status_code == 200
-
-
-@pytest.mark.parametrize("extra", [
-    {"block_id": "managed-id"}, {"source_layer": "individual"},
-    {"subject": " VERMietung "}, {"rental_dates_json": "[]"},
-])
-def test_base_rejects_managed_block_mislabeled_group(isolated_editor, extra):
-    routes, ind_path, base_path = isolated_editor
-    with routes.app.test_client() as client:
-        login(client, "admin")
-        payload = rental(lesson_type="group", subject="Room booking", **extra) if "subject" not in extra else rental(lesson_type="group", **extra)
-        payload.pop("rental_dates")
-        response = client.post("/api/schedule/publish", json=guard(ind_path, blocks=[payload], expected_base_revision=None))
-        assert response.status_code == 400 and response.json["code"] == "MANAGED_BLOCK_IN_BASE"
-    assert not base_path.exists()
-
-
-def test_base_rejects_known_managed_id_without_origin(isolated_editor):
-    routes, ind_path, _ = isolated_editor
-    with routes.app.test_client() as client:
-        login(client, "admin")
-        block = client.post("/api/blocks", json=guard(ind_path, **rental(subject="Custom booking"))).json["block"]
-        block["lesson_type"] = "group"
-        block.pop("rental_dates")
-        response = client.post("/api/schedule/publish", json=guard(ind_path, blocks=[block], expected_base_revision=None))
-        assert response.status_code == 400 and response.json["code"] == "MANAGED_BLOCK_IN_BASE"
 
 
 @pytest.mark.parametrize("updates,error", [
@@ -225,8 +75,8 @@ def test_rental_validation(updates, error):
         assert block["rental_dates"] == sorted(set(updates["rental_dates"]))
 
 
-def test_rental_and_exact_legacy_trial_are_retained_on_read(isolated_editor):
-    _, ind_path, _ = isolated_editor
+def test_rental_and_exact_legacy_trial_are_retained_on_read(isolated_individual_file):
+    ind_path = isolated_individual_file
     blocks = [rental(id="dated-rental", rental_dates=["2026-09-28"]),
               rental(id="legacy", lesson_type="trial", subject=" VERMietung ", trial_dates=["2026-09-28"]),
               rental(id="ordinary", lesson_type="trial", subject="Trial", trial_dates=["2026-09-28"])]
@@ -296,9 +146,8 @@ def test_generated_block_preserves_empty_positions_dates_and_id(teacher, student
     assert parsed["rental_dates"] == ["2026-10-05"]
 
 
-def test_generator_and_route_deliver_updated_editor_code(isolated_editor, tmp_path, monkeypatch):
+def test_generator_and_route_deliver_updated_editor_code(routes, tmp_path, monkeypatch):
     from gear_xls.html_javascript import get_javascript
-    routes, _, _ = isolated_editor
     js = get_javascript(15, 100, 45, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"], 5)
     for name in ("block_creation_dialog", "editing_update", "lesson_type_filter", "export_to_excel", "block_content_sync", "conflict_detector"):
         assert (PROJECT_ROOT / "gear_xls" / "js_modules" / f"{name}.js").read_text(encoding="utf-8") in js

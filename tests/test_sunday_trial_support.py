@@ -13,7 +13,6 @@ if str(PROJECT_ROOT) not in sys.path:
 from gear_xls import backup_manager
 from gear_xls import excel_exporter
 from gear_xls import integration
-from gear_xls import rooms_report
 from gear_xls import rooms_routes
 from gear_xls import schedule_structure
 from gear_xls import state_manager
@@ -241,30 +240,6 @@ def test_reset_web_editor_state_initializes_individual_blocks(tmp_path, monkeypa
     assert base_state["blocks"] == []
     assert individual_state["blocks"] == [block]
     assert individual_state["last_modified"]
-
-
-def test_rooms_report_includes_sunday_trial_blocks(tmp_path, monkeypatch):
-    base_path = tmp_path / "base_schedule.json"
-    individual_path = tmp_path / "individual_lessons.json"
-    base_path.write_text(json.dumps({"published_at": "2026-05-21T10:00:00", "blocks": []}), encoding="utf-8")
-    individual_path.write_text(json.dumps({"blocks": [_trial_block()]}), encoding="utf-8")
-
-    monkeypatch.setattr(rooms_report, "BASE_SCHEDULE_PATH", str(base_path))
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LESSONS_PATH", str(individual_path))
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LOCK_PATH", str(individual_path) + ".lock")
-    monkeypatch.setattr(state_manager, "SCHEDULE_HTML_PATH", str(tmp_path / "missing_schedule.html"))
-    monkeypatch.setattr(
-        state_manager,
-        "get_base_schedule",
-        lambda: {"published_at": "2026-05-21T10:00:00", "blocks": []},
-    )
-    monkeypatch.setattr(rooms_report, "_load_configured_rooms", lambda: {"Villa": ["1.01"]})
-
-    data = rooms_report.compute_availability()
-
-    sunday_slots = data["buildings"]["Villa"]["days"]["So"]["1.01"]
-    assert rooms_report.DAY_ORDER["So"] == 6
-    assert sunday_slots[0]["lesson_type"] == "trial"
 
 
 def test_rooms_page_exposes_sunday_day_filter():

@@ -10,6 +10,7 @@ from gear_xls.schedule_exchange import (
     read_sync_metadata, normalize_exchange_record, check_unique_block_ids, ScheduleExchangeError,
 )
 from gear_xls.lesson_type_utils import is_legacy_rental_subject
+from rental_conflicts import group_names
 
 logger = logging.getLogger(__name__)
 
@@ -154,26 +155,10 @@ class ScheduleClass:
         return self.duration + self.pause_before + self.pause_after
     
     def get_groups(self) -> List[str]:
-        """Extract all group names from the group field."""
-        # The group field may contain multiple groups like "2A+1A Kunst"
-        # Parse this to extract all group names
-        if self.is_rental or not self.group:
+        """Extract all group names from the group field (e.g. "2A+1A Kunst")."""
+        if self.is_rental:
             return []
-            
-        parts = self.group.split()
-        groups = []
-        
-        for part in parts:
-            # Look for patterns like "2A", "1A+3B", etc.
-            if any(c.isdigit() for c in part):
-                if "+" in part:
-                    # Handle multiple groups
-                    for group_part in part.split("+"):
-                        groups.append(group_part.strip())
-                else:
-                    groups.append(part)
-                    
-        return groups if groups else [self.group]
+        return group_names(self.group)
 
 
 class ScheduleReader:

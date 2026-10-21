@@ -1,0 +1,360 @@
+"""JSON API of the schedule editor on the SQLite database (gear_xls.storage).
+
+Every request opens its own connection. Each change is one repository transaction
+that checks the epoch, the record version and the lesson types of the author's role
+(lesson_rules.ROLE_ALLOWED_TYPES) before and after the change. Conflicts of the
+schedule are computed here, by gear_xls.schedule_conflicts; a save with conflicts is
+stored and the author gets them in the answer.
+"""
+import logging
+import sqlite3
+from datetime import timedelta
+
+from flask import Blueprint, jsonify, make_response, request
+
+from gear_xls import lesson_rules, presence, schedule_conflicts, schedule_view
+from gear_xls.api_messages import COLUMN_REFUSALS, REFUSALS, validation_message
+from gear_xls.auth import current_user, login_required
+from gear_xls.lesson_type_utils import infer_regular_type_from_subject
+from gear_xls.runtime_paths import get_database_path
+from gear_xls.schedule_view import room_columns, sorted_catalog
+from gear_xls.services.color_service import ColorService
+from gear_xls.storage import repository
+from gear_xls.storage.db import StorageError, open_db
+
+logger = logging.getLogger(__name__)
+bp = Blueprint("schedule_api", __name__)
+
+TRIAL_CLEANUP_INTERVAL = timedelta(minutes=5)
+CONVERT_ROLES = frozenset({"admin", "editor"})
+MAX_CATALOG_VALUE_LENGTH = 200
+_STATUS = {
+    repository.VALIDATION: 400,
+    repository.FORBIDDEN: 403,
+    repository.NOT_FOUND: 404,
+    repository.VERSION_CONFLICT: 409,
+    repository.EPOCH_CHANGED: 409,
+    repository.COLUMN_CHANGED: 409,
+}
+UNAVAILABLE_UNTIL_EXCEL = "Экспорт в Excel временно недоступен: редактор переводится на базу данных."
+UNAVAILABLE_UNTIL_BACKUPS = "Резервные копии временно недоступны: редактор переводится на базу данных."
+
+
+def _db():
+    return open_db(get_database_path())
+
+
+def _today():
+    return schedule_view.local_today()
+
+
+def _error(code, message, status, **extra):
+    return jsonify({"ok": False, "code": code, "error": message, **extra}), status
+
+
+def _bad_request(message):
+    return _error("VALIDATION_ERROR", message, 400)
+
+
+def _forbidden():
+    return _error("FORBIDDEN", REFUSALS["FORBIDDEN"], 403)
+
+
+def _refused(result, messages=None):
+    """Error response of a refused repository write: current state and its last author if known."""
+    if result.error == repository.VALIDATION:
+        return _error("VALIDATION_ERROR", validation_message(result.message), 400, detail=result.message)
+    extra = {}
+    if result.current is not None:
+        extra["current"] = result.current
+    if result.changed_by:
+        extra.update(changed_by=result.changed_by, changed_at=result.changed_at)
+    message = (messages or {}).get(result.error) or REFUSALS[result.error]
+    return _error(result.error, message, _STATUS[result.error], **extra)
+
+
+def _body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else None
+
+
+def _int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _query_int(name):
+    try:
+        return int(request.args.get(name, ""))
+    except ValueError:
+        return None
+
+
+def _role_types():
+    """Lesson types the session role may change, or None for viewer / unknown roles."""
+    role = current_user()["role"]
+    return lesson_rules.ROLE_ALLOWED_TYPES.get(role)
+
+
+def _write_request(*required):
+    """(types, body, epoch, None) for a write of an editing role, else (..., error response)."""
+    types = _role_types()
+    if types is None:
+        return None, None, None, _forbidden()
+    data = _body()
+    epoch = _int(data.get("epoch")) if data is not None else None
+    if data is None or epoch is None:
+        return None, None, None, _bad_request("Клиент не передал epoch. Обновите страницу.")
+    for name in required:
+        if name not in data:
+            return None, None, None, _bad_request(f"Не передано поле {name}.")
+    return types, data, epoch, None
+
+
+def _view(state):
+    return {
+        "epoch": state["epoch"],
+        "data_version": state["data_version"],
+        "lessons": state["lessons"],
+        "columns": room_columns(state["lessons"], state["columns"]),
+        "conflicts": schedule_conflicts.find_conflicts(state["lessons"], _today()),
+        "catalog": sorted_catalog(state["catalog"]),
+    }
+
+
+def _saved_lesson(conn, result):
+    lessons = repository.read_state(conn)["lessons"]
+    return jsonify({
+        "ok": True,
+        "lesson": result.value,
+        "data_version": result.data_version,
+        "conflicts_for_lesson": schedule_conflicts.conflicts_for(result.value, lessons, _today()),
+    })
+
+
+def _cleanup_trials_if_due(conn):
+    try:
+        if not repository.trial_cleanup_due(conn, TRIAL_CLEANUP_INTERVAL):
+            return
+        result = repository.prune_expired_trials(conn, today=_today(), min_interval=TRIAL_CLEANUP_INTERVAL)
+    except sqlite3.OperationalError as exc:
+        logger.warning("Expired trial cleanup postponed: %s", exc)
+        return
+    if result.value:
+        logger.info("Expired trial lessons removed: %s", ", ".join(result.value))
+
+
+# --- Reading ----------------------------------------------------------------------
+
+@bp.route("/api/schedule")
+@login_required
+def get_schedule():
+    with _db() as conn:
+        state = repository.read_state(conn)
+    return jsonify({"ok": True, **_view(state), "server_date": _today().isoformat(), "last_publication": None})
+
+
+@bp.route("/api/changes")
+@login_required
+def get_changes():
+    since, epoch = _query_int("since"), _query_int("epoch")
+    if since is None or epoch is None or since < 0:
+        return _bad_request("Нужны параметры since и epoch.")
+    user = current_user()
+    presence.touch(user["login"], user["display_name"], user["role"], request.args.get("editing") == "1")
+    with _db() as conn:
+        _cleanup_trials_if_due(conn)
+        feed = repository.read_feed(conn, since)
+    payload = {
+        "ok": True, "epoch": feed["epoch"], "data_version": feed["data_version"], "reload_required": False,
+        "lessons": [], "deleted_ids": [], "columns": None, "catalog": None, "conflicts": None,
+        "presence": presence.active(),
+    }
+    if feed["epoch"] != epoch or since > feed["data_version"]:
+        payload["reload_required"] = True
+        return jsonify(payload)
+    state = feed["state"]
+    if state is not None:
+        payload.update(lessons=feed["lessons"], deleted_ids=feed["deleted_ids"])
+        # Lesson rooms are columns too, so a lesson change can change the columns.
+        if feed["lessons"] or feed["deleted_ids"] or feed["columns_changed"]:
+            payload["columns"] = room_columns(state["lessons"], state["columns"])
+        if feed["catalog_changed"]:
+            payload["catalog"] = sorted_catalog(state["catalog"])
+        payload["conflicts"] = schedule_conflicts.find_conflicts(state["lessons"], _today())
+    return jsonify(payload)
+
+
+# --- Lessons ----------------------------------------------------------------------
+
+def _with_group_color(lesson):
+    """A new group lesson without a color gets the color of its group."""
+    if str(lesson.get("lesson_type") or "").strip() != "group" or lesson.get("color"):
+        return lesson
+    return {**lesson, "color": ColorService.get_color_for_group(str(lesson.get("students") or "").strip())}
+
+
+@bp.route("/api/lessons", methods=["POST"])
+@login_required
+def create_lesson():
+    types, data, epoch, error = _write_request("lesson")
+    if error:
+        return error
+    if not isinstance(data["lesson"], dict):
+        return _bad_request("Поле lesson должно быть объектом.")
+    with _db() as conn:
+        result = repository.create_lesson(
+            conn, _with_group_color(data["lesson"]), author=current_user()["login"], epoch=epoch,
+            today=_today(), allowed_types=types)
+        return _saved_lesson(conn, result) if result.ok else _refused(result)
+
+
+@bp.route("/api/lessons/<lesson_id>", methods=["PATCH"])
+@login_required
+def update_lesson(lesson_id):
+    types, data, epoch, error = _write_request("expected_version", "changes")
+    if error:
+        return error
+    if not isinstance(data["changes"], dict):
+        return _bad_request("Поле changes должно быть объектом.")
+    with _db() as conn:
+        result = repository.update_lesson(
+            conn, lesson_id, data["changes"], expected_version=_int(data["expected_version"]),
+            author=current_user()["login"], epoch=epoch, today=_today(), allowed_types=types)
+        return _saved_lesson(conn, result) if result.ok else _refused(result)
+
+
+@bp.route("/api/lessons/<lesson_id>", methods=["DELETE"])
+@login_required
+def delete_lesson(lesson_id):
+    types, data, epoch, error = _write_request("expected_version")
+    if error:
+        return error
+    with _db() as conn:
+        result = repository.delete_lesson(
+            conn, lesson_id, expected_version=_int(data["expected_version"]),
+            author=current_user()["login"], epoch=epoch, allowed_types=types)
+    if not result.ok:
+        return _refused(result)
+    return jsonify({"ok": True, "deleted_id": lesson_id, "data_version": result.data_version})
+
+
+@bp.route("/api/lessons/<lesson_id>/convert", methods=["POST"])
+@login_required
+def convert_trial(lesson_id):
+    """Trial -> individual / nachhilfe by its subject; Sunday stays a validation error."""
+    types, data, epoch, error = _write_request("expected_version")
+    if error:
+        return error
+    if current_user()["role"] not in CONVERT_ROLES:
+        return _forbidden()
+    expected_version = _int(data["expected_version"])
+    with _db() as conn:
+        current = repository.get_lesson(conn, lesson_id)
+        # Another version is answered by update_lesson (VERSION_CONFLICT / NOT_FOUND).
+        if current is not None and current["version"] == expected_version and current["lesson_type"] != "trial":
+            return _error("NOT_TRIAL", "Перевести в обычное занятие можно только пробное.", 400)
+        target = infer_regular_type_from_subject(current["subject"] if current else "")
+        result = repository.update_lesson(
+            conn, lesson_id, {"lesson_type": target}, expected_version=expected_version,
+            author=current_user()["login"], epoch=epoch, today=_today(), allowed_types=types)
+        return _saved_lesson(conn, result) if result.ok else _refused(result)
+
+
+# --- Columns ----------------------------------------------------------------------
+
+def _column_place(data):
+    return tuple(str(data.get(name) or "") for name in ("building", "day", "room"))
+
+
+@bp.route("/api/columns", methods=["POST"])
+@login_required
+def add_column():
+    _, data, epoch, error = _write_request()
+    if error:
+        return error
+    with _db() as conn:
+        result = repository.add_column(conn, *_column_place(data), author=current_user()["login"], epoch=epoch)
+    if not result.ok:
+        return _refused(result)
+    return jsonify({"ok": True, **result.value, "data_version": result.data_version})
+
+
+@bp.route("/api/columns", methods=["DELETE"])
+@login_required
+def delete_column():
+    types, data, epoch, error = _write_request("expected_lessons")
+    if error:
+        return error
+    if not isinstance(data["expected_lessons"], list):
+        return _bad_request("Поле expected_lessons должно быть списком {id, version}.")
+    with _db() as conn:
+        result = repository.delete_column(
+            conn, *_column_place(data), expected_lessons=data["expected_lessons"],
+            author=current_user()["login"], epoch=epoch, allowed_types=types)
+    if not result.ok:
+        return _refused(result, COLUMN_REFUSALS)
+    return jsonify({"ok": True, **result.value, "data_version": result.data_version})
+
+
+# --- Catalogs (former spiski files; URL, body and answers as before) ----------------
+
+@bp.route("/api/spiski/add", methods=["POST"])
+@login_required
+def add_spiski_item():
+    if _role_types() is None:
+        return jsonify({"error": "Forbidden", "code": "FORBIDDEN"}), 403
+    data = _body() or {}
+    key = str(data.get("key") or "").strip()
+    value = str(data.get("value") or "").strip()
+    if not key or not value:
+        return jsonify({"error": "key and value are required"}), 400
+    if len(value) > MAX_CATALOG_VALUE_LENGTH:
+        return jsonify({"error": "value too long"}), 400
+    if "\n" in value or "\r" in value:
+        return jsonify({"error": "value must be a single line"}), 400
+    with _db() as conn:
+        result = repository.add_catalog_item(conn, key, value, author=current_user()["login"])
+    if not result.ok:
+        return jsonify({"error": f"Unknown spiski key: {key}"}), 400
+    if not result.value["added"]:
+        return jsonify({"ok": True, "added": False, "reason": "already_exists"})
+    return jsonify({"ok": True, "added": True})
+
+
+@bp.route("/api/spiski/add", methods=["OPTIONS"])
+def add_spiski_item_options():
+    response = make_response("", 200)
+    response.headers.add("Access-Control-Allow-Origin", "*")
+    response.headers.add("Access-Control-Allow-Headers", "Content-Type")
+    response.headers.add("Access-Control-Allow-Methods", "POST, OPTIONS")
+    return response
+
+
+# --- Temporarily unavailable: Excel export (phase 07), backups and restore (phase 05) ----
+
+@bp.route("/export_to_excel", methods=["POST"])
+@login_required
+def export_to_excel():
+    return _error("TEMPORARILY_UNAVAILABLE", UNAVAILABLE_UNTIL_EXCEL, 503)
+
+
+@bp.route("/api/backups", methods=["GET", "POST"])
+@bp.route("/api/backups/<path:_rest>", methods=["GET", "POST"])
+@bp.route("/api/restore/<path:_rest>", methods=["GET", "POST"])
+@login_required
+def backups_unavailable(_rest=None):
+    return _error("TEMPORARILY_UNAVAILABLE", UNAVAILABLE_UNTIL_BACKUPS, 503)
+
+
+# --- Database errors of any route -----------------------------------------------------
+
+@bp.app_errorhandler(StorageError)
+def database_missing(exc):
+    logger.error("Schedule database unavailable: %s", exc)
+    return _error("DATABASE_UNAVAILABLE", "База расписания недоступна. Сообщите администратору.", 503)
+
+
+@bp.app_errorhandler(sqlite3.OperationalError)
+def database_busy(exc):
+    logger.exception("Schedule database operation failed")
+    return _error("DATABASE_BUSY", "База расписания занята или недоступна. Повторите действие через несколько секунд.", 503)

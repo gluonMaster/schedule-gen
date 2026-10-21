@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT))
 from reader import ScheduleClass
 from rental_conflicts import fixed_conflict_type, rental_calendar_overlap
 from conflict_detector import check_potential_conflicts
-from gear_xls import rooms_report, rooms_routes, state_manager
 
 TABLE = json.loads((ROOT / "tests/fixtures/rental_conflicts_cases.fixture").read_text(encoding="utf-8"))
 TODAY = date.fromisoformat(TABLE["calculation_date"])
@@ -176,21 +175,3 @@ def test_real_solver_rental_does_not_create_a_teaching_link(real_optimizer):
     optimizer = real_optimizer([first, second])
     assert optimizer.solve(time_limit_seconds=1), optimizer.last_status_name
     assert all(item["start_time"] == "10:00" for item in optimizer.solution)
-
-
-def test_rooms_report_passes_rental_dates_without_editing_sources(tmp_path, monkeypatch):
-    booking = record({"id": "room-booking", "rental_dates": ["2026-09-28", "2026-10-05"]})
-    state_path = tmp_path / "individual_lessons.json"
-    state_path.write_text(json.dumps({"blocks": [booking]}), encoding="utf-8")
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LESSONS_PATH", str(state_path))
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LOCK_PATH", str(tmp_path / "individual.lock"))
-    monkeypatch.setattr(state_manager, "_today_local_date", lambda: TODAY)
-    monkeypatch.setattr(rooms_report, "_load_base_blocks", lambda: [])
-    monkeypatch.setattr(rooms_report, "_load_configured_rooms", lambda: {"Villa": ["1.01"]})
-    before = state_path.read_bytes()
-    result = rooms_report.compute_availability()
-    slot = result["buildings"]["Villa"]["days"]["Mo"]["1.01"][0]
-    assert slot["lesson_type"] == "rental" and slot["rental_dates"] == booking["rental_dates"]
-    assert slot["teacher"] == "Renter" and slot["students"] == "Organisation"
-    assert state_path.read_bytes() == before
-    assert "rooms_report.js?v=20261001_rental2" in rooms_routes.ROOMS_PAGE_TEMPLATE

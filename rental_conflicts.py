@@ -14,6 +14,24 @@ def teacher_resource(event):
     return "" if is_rental(event) else event.teacher
 
 
+def group_names(text):
+    """Group resources of a lesson's group/students text.
+
+    Tokens with digits are groups ("2A+1A Kunst" -> 2A, 1A); without such tokens
+    the whole text is one group.
+    """
+    if not text:
+        return []
+    groups = []
+    for part in text.split():
+        if any(c.isdigit() for c in part):
+            if "+" in part:
+                groups.extend(group_part.strip() for group_part in part.split("+"))
+            else:
+                groups.append(part)
+    return groups if groups else [text]
+
+
 def room_keys(event):
     return {(event.building, normalize_room_name(room, event.building))
             for room in event.possible_rooms if room}

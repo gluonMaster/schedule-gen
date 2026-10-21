@@ -22,7 +22,6 @@ from gear_xls.services.schedule_pipeline import (
 )
 from reader import ScheduleReader
 from output_utils import export_to_excel, SCHEDULE_COLUMNS
-from test_rental_model_editor import isolated_editor, login
 
 SYNC = dict(format_version=1, source_base_revision='base-old', source_individual_revision='', snapshot_scope='full')
 
@@ -304,29 +303,6 @@ def test_rental_class_only_html_is_removed():
     stripped, removed = strip_non_group_activity_blocks_from_html(
         "<div class='activity-block lesson-type-rental'>Rental</div><div class='activity-block lesson-type-group'>Lesson</div>")
     assert removed == 1 and 'Rental' not in stripped and 'Lesson' in stripped
-
-
-def test_export_api_preserves_supplied_revisions_and_legacy_origin(isolated_editor, tmp_path, monkeypatch):
-    routes, ind_path, base_path = isolated_editor
-    monkeypatch.setattr(routes, 'EXCEL_EXPORTS_DIR', str(tmp_path / 'exports'))
-    # Phase 4 labels only a payload whose revisions and managed IDs match the server.
-    base_path.write_text(json.dumps({'published_at': 'base-old', 'blocks': []}), encoding='utf-8')
-    ind_path.write_text(json.dumps({'last_modified': None, 'blocks': [
-        {'id': row['block_id']} for row in records() if row['block_id']]}), encoding='utf-8')
-    with routes.app.test_client() as client:
-        login(client, 'admin')
-        for sync in (SYNC, None):
-            form = {'schedule_data': json.dumps(records())}
-            if sync is not None:
-                form.update(schedule_sync=json.dumps(sync), schedule_html_revision='')
-            response = client.post('/export_to_excel', data=form)
-            assert response.status_code == 200
-            from io import BytesIO
-            book = openpyxl.load_workbook(BytesIO(response.data))
-            assert read_sync_metadata(book) == sync
-            book.close()
-        bad = client.post('/export_to_excel', data={'schedule_data': json.dumps(records()), 'schedule_sync': '{"format_version":1}'})
-        assert bad.status_code == 400
 
 
 def test_vba_transfer_and_both_import_paths_are_static():

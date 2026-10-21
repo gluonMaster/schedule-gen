@@ -2,13 +2,15 @@
 
 Every public function takes an open connection (gear_xls.storage.db.connect) and
 runs exactly one transaction. Writes compare the epoch and the record version
-inside that transaction and append one change_log row per changed entity. Roles
-and HTTP mapping belong to the API layer.
+inside that transaction and append one change_log row per changed entity. The API
+passes the lesson types the author's role may touch (allowed_types); they are checked
+for the stored record and for its new state inside the same transaction. Roles and
+HTTP mapping belong to the API layer.
 """
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from gear_xls import lesson_rules
 from gear_xls.day_constants import WEB_EDITOR_DAY_SET
@@ -22,6 +24,7 @@ VERSION_CONFLICT = "VERSION_CONFLICT"
 EPOCH_CHANGED = "EPOCH_CHANGED"
 VALIDATION = "VALIDATION"
 COLUMN_CHANGED = "COLUMN_CHANGED"
+FORBIDDEN = "FORBIDDEN"
 SYSTEM_AUTHOR = "system"
 
 _LESSON_COLUMNS = LESSON_FIELDS + ("trial_dates", "rental_dates", "metadata", "version")
@@ -109,19 +112,27 @@ def _is_version(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _forbidden(allowed_types, *lesson_types):
+    return allowed_types is not None and any(kind not in allowed_types for kind in lesson_types)
+
+
 # --- Reading -----------------------------------------------------------------
+
+def _state(conn):
+    return {
+        "epoch": _epoch(conn),
+        "data_version": _data_version(conn),
+        "lessons": _select_lessons(conn),
+        "columns": [dict(row) for row in conn.execute(
+            "SELECT building, day, room FROM room_columns ORDER BY building, day, room")],
+        "catalog": _select_catalog(conn),
+    }
+
 
 def read_state(conn):
     """Lessons, explicit columns, catalogs, epoch and data_version from one snapshot."""
     with read_transaction(conn):
-        return {
-            "epoch": _epoch(conn),
-            "data_version": _data_version(conn),
-            "lessons": _select_lessons(conn),
-            "columns": [dict(row) for row in conn.execute(
-                "SELECT building, day, room FROM room_columns ORDER BY building, day, room")],
-            "catalog": _select_catalog(conn),
-        }
+        return _state(conn)
 
 
 def get_lesson(conn, lesson_id):
@@ -129,23 +140,35 @@ def get_lesson(conn, lesson_id):
         return _get_lesson(conn, lesson_id)
 
 
+def _changes(conn, since_seq):
+    entities = conn.execute(
+        "SELECT DISTINCT entity, entity_id FROM change_log WHERE seq > ?", (since_seq,)).fetchall()
+    lessons = _select_lessons(
+        conn, "WHERE id IN (SELECT entity_id FROM change_log WHERE entity = 'lesson' AND seq > ?)",
+        (since_seq,))
+    present = {record["id"] for record in lessons}
+    return {
+        "epoch": _epoch(conn),
+        "data_version": _data_version(conn),
+        "lessons": lessons,
+        "deleted_ids": sorted({row["entity_id"] for row in entities if row["entity"] == "lesson"} - present),
+        "columns_changed": any(row["entity"] == "column" for row in entities),
+        "catalog_changed": any(row["entity"] == "catalog" for row in entities),
+    }
+
+
 def changes_since(conn, since_seq):
     """What changed after since_seq: current changed lessons, deleted ids, column/catalog flags."""
     with read_transaction(conn):
-        entities = conn.execute(
-            "SELECT DISTINCT entity, entity_id FROM change_log WHERE seq > ?", (since_seq,)).fetchall()
-        lessons = _select_lessons(
-            conn, "WHERE id IN (SELECT entity_id FROM change_log WHERE entity = 'lesson' AND seq > ?)",
-            (since_seq,))
-        present = {record["id"] for record in lessons}
-        return {
-            "epoch": _epoch(conn),
-            "data_version": _data_version(conn),
-            "lessons": lessons,
-            "deleted_ids": sorted({row["entity_id"] for row in entities if row["entity"] == "lesson"} - present),
-            "columns_changed": any(row["entity"] == "column" for row in entities),
-            "catalog_changed": any(row["entity"] == "catalog" for row in entities),
-        }
+        return _changes(conn, since_seq)
+
+
+def read_feed(conn, since_seq):
+    """changes_since plus "state" (read_state) of the same snapshot; None when nothing changed."""
+    with read_transaction(conn):
+        changes = _changes(conn, since_seq)
+        changes["state"] = _state(conn) if changes["data_version"] != since_seq else None
+        return changes
 
 
 def _select_catalog(conn):
@@ -157,12 +180,14 @@ def _select_catalog(conn):
 
 # --- Lessons -----------------------------------------------------------------
 
-def create_lesson(conn, lesson, *, author, epoch, today=None):
+def create_lesson(conn, lesson, *, author, epoch, today=None, allowed_types=None):
     """New lesson with a server UUID and version 1."""
     with write_transaction(conn):
         if _epoch(conn) != epoch:
             return _refusal(conn, EPOCH_CHANGED)
         record, error = prepare_lesson(lesson)
+        if not error and _forbidden(allowed_types, record["lesson_type"]):
+            return _refusal(conn, FORBIDDEN)
         if not error and lesson_rules.is_expired_trial(record, today or date.today()):
             error = lesson_rules.TRIAL_EXPIRED_ERROR
         if error:
@@ -174,7 +199,7 @@ def create_lesson(conn, lesson, *, author, epoch, today=None):
     return WriteResult(value=record, data_version=seq)
 
 
-def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, today=None):
+def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, today=None, allowed_types=None):
     """Merge changed fields into the current record and store it as version + 1."""
     if not isinstance(changes, dict) or not _is_version(expected_version):
         return WriteResult(error=VALIDATION, message="changes and expected_version required")
@@ -186,11 +211,15 @@ def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, 
         current = _get_lesson(conn, lesson_id)
         if current is None:
             return _refusal(conn, NOT_FOUND, lesson_id=lesson_id)
+        if _forbidden(allowed_types, current["lesson_type"]):
+            return _refusal(conn, FORBIDDEN, current=current)
         if current["version"] != expected_version:
             return _refusal(conn, VERSION_CONFLICT, lesson_id=lesson_id, current=current)
         record, error = prepare_lesson(dict(_without_version(current), **changes))
         if not error:
             error = lesson_rules.type_change_error(current["lesson_type"], record["lesson_type"])
+        if not error and _forbidden(allowed_types, record["lesson_type"]):
+            return _refusal(conn, FORBIDDEN, current=current)
         if not error and lesson_rules.is_expired_trial(record, today or date.today()):
             error = lesson_rules.TRIAL_EXPIRED_ERROR
         if error:
@@ -205,7 +234,7 @@ def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, 
     return WriteResult(value=record, data_version=seq)
 
 
-def delete_lesson(conn, lesson_id, *, expected_version, author, epoch):
+def delete_lesson(conn, lesson_id, *, expected_version, author, epoch, allowed_types=None):
     if not _is_version(expected_version):
         return WriteResult(error=VALIDATION, message="expected_version required")
     with write_transaction(conn):
@@ -214,6 +243,8 @@ def delete_lesson(conn, lesson_id, *, expected_version, author, epoch):
         current = _get_lesson(conn, lesson_id)
         if current is None:
             return _refusal(conn, NOT_FOUND, lesson_id=lesson_id)
+        if _forbidden(allowed_types, current["lesson_type"]):
+            return _refusal(conn, FORBIDDEN, current=current)
         if current["version"] != expected_version:
             return _refusal(conn, VERSION_CONFLICT, lesson_id=lesson_id, current=current)
         conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
@@ -221,10 +252,22 @@ def delete_lesson(conn, lesson_id, *, expected_version, author, epoch):
     return WriteResult(value=current, data_version=seq)
 
 
-def prune_expired_trials(conn, *, today=None, author=SYSTEM_AUTHOR):
-    """Delete every trial whose dates have all passed; value = removed ids."""
+def trial_cleanup_due(conn, min_interval):
+    """True when the last trial cleanup is older than min_interval (a timedelta) or never ran."""
+    last = get_meta(conn, "last_trial_cleanup_at")
+    return not last or datetime.fromisoformat(utc_now()) - datetime.fromisoformat(last) >= min_interval
+
+
+def prune_expired_trials(conn, *, today=None, author=SYSTEM_AUTHOR, min_interval=None):
+    """Delete every trial whose dates have all passed; value = removed ids.
+
+    With min_interval the cleanup is skipped (value None) unless trial_cleanup_due.
+    The check runs inside the write transaction, so concurrent callers clean once.
+    """
     today = today or date.today()
     with write_transaction(conn):
+        if min_interval is not None and not trial_cleanup_due(conn, min_interval):
+            return WriteResult(value=None, data_version=_data_version(conn))
         expired = [record for record in _select_lessons(conn, "WHERE lesson_type = 'trial'")
                    if lesson_rules.is_expired_trial(record, today)]
         for record in expired:
@@ -267,11 +310,12 @@ def add_column(conn, building, day, room, *, author, epoch):
     return WriteResult(value={"column": column, "added": True}, data_version=seq)
 
 
-def delete_column(conn, building, day, room, *, expected_lessons, author, epoch):
+def delete_column(conn, building, day, room, *, expected_lessons, author, epoch, allowed_types=None):
     """Delete the explicit column and exactly the lessons the caller saw in it.
 
     expected_lessons: [{id, version}] of every lesson in the column. Any other
-    composition gives COLUMN_CHANGED with the current lessons; nothing is deleted.
+    composition gives COLUMN_CHANGED, a lesson outside allowed_types FORBIDDEN, both
+    with the current lessons; nothing is deleted then.
     """
     column, error = _normalize_column(building, day, room)
     try:
@@ -284,6 +328,8 @@ def delete_column(conn, building, day, room, *, expected_lessons, author, epoch)
         if _epoch(conn) != epoch:
             return _refusal(conn, EPOCH_CHANGED)
         lessons = _select_lessons(conn, "WHERE building = :building AND day = :day AND room = :room", column)
+        if _forbidden(allowed_types, *(record["lesson_type"] for record in lessons)):
+            return _refusal(conn, FORBIDDEN, current=lessons)
         if {(record["id"], record["version"]) for record in lessons} != expected:
             return _refusal(conn, COLUMN_CHANGED, current=lessons)
         explicit = conn.execute(
