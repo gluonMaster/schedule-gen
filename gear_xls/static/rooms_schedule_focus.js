@@ -11,11 +11,8 @@
   var HEADER_CLASS = "rooms-schedule-focus-header";
   var NOTICE_ID = "rooms-schedule-focus-notice";
   var READY_TIMEOUT_MS = 8000;
-  var EDIT_TIMEOUT_MS = 5000;
-  var EDIT_MODE_POLL_MS = 500;
   var activeFocus = null;
   var focusObserver = null;
-  var editModePoll = 0;
   var clearTriggersBound = false;
 
   function parseNavigationTarget() {
@@ -99,18 +96,14 @@
     return 5;
   }
 
-  function authUi() {
-    return window.SchedGenAuthUI || null;
-  }
-
   function waitForReady(startedAt) {
     startedAt = startedAt || Date.now();
 
     return new Promise(function(resolve, reject) {
       function tick() {
         if (
-          authUi() &&
-          window.SchedGenLockUI &&
+          window.SchedGenStore &&
+          window.SchedGenStore.isReady() &&
           typeof window.addColumnIfMissing === "function" &&
           typeof window.toggleDay === "function" &&
           typeof window.updateActivityPositions === "function" &&
@@ -127,35 +120,6 @@
         window.setTimeout(tick, 100);
       }
 
-      tick();
-    });
-  }
-
-  function waitForEditMode(startedAt) {
-    startedAt = startedAt || Date.now();
-
-    return new Promise(function(resolve, reject) {
-      function tick() {
-        var ui = authUi();
-
-        if (ui && typeof ui.isEditMode === "function" && ui.isEditMode()) {
-          resolve();
-          return;
-        }
-
-        if (Date.now() - startedAt > EDIT_TIMEOUT_MS) {
-          reject(new Error("Не удалось включить режим редактирования. Возможно, сессия редактирования уже занята другим пользователем."));
-          return;
-        }
-        window.setTimeout(tick, 150);
-      }
-
-      if (
-        window.SchedGenLockUI &&
-        typeof window.SchedGenLockUI.refreshLockStatus === "function"
-      ) {
-        window.SchedGenLockUI.refreshLockStatus();
-      }
       tick();
     });
   }
@@ -242,45 +206,6 @@
     });
   }
 
-  function requestColumnPermission(target) {
-    return fetch("/api/columns", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        building: target.building,
-        day: target.day,
-        room: target.room,
-      }),
-    }).then(function(response) {
-      if (response.status === 401) {
-        window.location.href = "/login";
-        throw new Error("Сессия истекла. Нужно войти снова.");
-      }
-      return response.text().then(function(text) {
-        var data = {};
-
-        if (text) {
-          try {
-            data = JSON.parse(text);
-          } catch (error) {
-            data = {};
-          }
-        }
-
-        if (!response.ok || !data.ok) {
-          if (data.code === "NO_LOCK") {
-            throw new Error("Режим редактирования недоступен. Вернитесь к поиску аудиторий и попробуйте еще раз.");
-          }
-          throw new Error(data.error || "Не удалось подготовить колонку аудитории.");
-        }
-        return data;
-      });
-    });
-  }
-
   function findContainer(building) {
     if (
       window.BuildingService &&
@@ -320,7 +245,6 @@
 
     clearPreviousHighlight();
     disconnectFocusObserver();
-    stopEditModeWatcher();
     activeFocus = null;
     if (config.keepNotice !== true) {
       hideNotice();
@@ -359,34 +283,6 @@
         clearFocus();
       }
     }, true);
-    document.addEventListener("schedgen:edit-mode-change", function(event) {
-      if (activeFocus && event.detail && event.detail.enabled === false) {
-        clearFocus();
-      }
-    });
-  }
-
-  function startEditModeWatcher() {
-    stopEditModeWatcher();
-    editModePoll = window.setInterval(function() {
-      var ui = authUi();
-
-      if (
-        activeFocus &&
-        ui &&
-        typeof ui.isEditMode === "function" &&
-        !ui.isEditMode()
-      ) {
-        clearFocus();
-      }
-    }, EDIT_MODE_POLL_MS);
-  }
-
-  function stopEditModeWatcher() {
-    if (editModePoll) {
-      window.clearInterval(editModePoll);
-      editModePoll = 0;
-    }
   }
 
   function disconnectFocusObserver() {
@@ -555,7 +451,6 @@
     };
     bindClearTriggers();
     startCompletionObserver(container);
-    startEditModeWatcher();
   }
 
   function highlightTarget(container, target, colIndex) {
@@ -617,43 +512,42 @@
     return !!targetCell;
   }
 
+  // The free place of the room report is shown for viewing; a room without a column on
+  // that day gets one on this page only.
   function prepareSchedulePlace(target) {
     var container;
     var colIndex;
 
     ensureOnlyTargetDayVisible(target.day);
-    return requestColumnPermission(target)
-      .then(function() {
-        colIndex = window.addColumnIfMissing(target.day, target.room, target.building);
-        if (colIndex < 0) {
-          throw new Error("Не удалось найти или добавить колонку аудитории.");
-        }
-        if (typeof window.updateActivityPositions === "function") {
-          window.updateActivityPositions();
-        }
-        container = findContainer(target.building);
-        if (!container) {
-          throw new Error("Не найдено здание " + target.building + " в расписании.");
-        }
-        if (!highlightTarget(container, target, colIndex)) {
-          throw new Error("Колонка найдена, но нужная ячейка времени не найдена.");
-        }
-        activateFocus(target, container, colIndex);
-        showNotice(
-          "Место подготовлено: " +
-            target.building +
-            ", " +
-            target.room +
-            ", " +
-            target.day +
-            " " +
-            target.start +
-            " - " +
-            target.end +
-            ". Режим редактирования активен.",
-          ""
-        );
-      });
+    colIndex = window.addColumnIfMissing(target.day, target.room, target.building);
+    if (colIndex < 0) {
+      throw new Error("Не удалось найти или добавить колонку аудитории.");
+    }
+    if (typeof window.updateActivityPositions === "function") {
+      window.updateActivityPositions();
+    }
+    container = findContainer(target.building);
+    if (!container) {
+      throw new Error("Не найдено здание " + target.building + " в расписании.");
+    }
+    if (!highlightTarget(container, target, colIndex)) {
+      throw new Error("Колонка найдена, но нужная ячейка времени не найдена.");
+    }
+    activateFocus(target, container, colIndex);
+    showNotice(
+      "Свободное место: " +
+        target.building +
+        ", " +
+        target.room +
+        ", " +
+        target.day +
+        " " +
+        target.start +
+        " - " +
+        target.end +
+        ".",
+      ""
+    );
   }
 
   function run() {
@@ -669,10 +563,7 @@
 
     waitForReady()
       .then(function() {
-        return waitForEditMode();
-      })
-      .then(function() {
-        return prepareSchedulePlace(target);
+        prepareSchedulePlace(target);
       })
       .catch(function(error) {
         showNotice(error.message || "Не удалось подготовить место в расписании.", "error");

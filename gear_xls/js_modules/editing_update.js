@@ -494,13 +494,6 @@ function openEditDialog(block, origLeft, origTop, building) {
             }
             
             reapplyLessonTypeFilterAfterBlockEdit();
-
-            if (wasExistingGroupBlock && typeof window.normalizeGroupBlockRuntimeState === 'function') {
-                window.normalizeGroupBlockRuntimeState(block);
-            }
-            if (typeof ConflictDetector !== 'undefined') {
-                ConflictDetector.highlightConflicts();
-            }
             
             return false; // Дополнительное предотвращение отправки формы
         });

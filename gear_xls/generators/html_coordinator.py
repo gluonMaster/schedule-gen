@@ -50,11 +50,11 @@ class HTMLCoordinator:
         self.day_cell_width = 100
         self.time_col_width = 80
         
-        logger.info(f"Инициализирован HTMLCoordinator: interval={time_interval}, border={border_width}")
+        logger.debug(f"Инициализирован HTMLCoordinator: interval={time_interval}, border={border_width}")
     
     def generate_complete_schedule(self, buildings, output_html="schedule.html", output_css="schedule.css", spiski_data=None):
         """
-        Генерирует полный HTML документ расписания.
+        Генерирует полный HTML документ расписания и сохраняет его в файл.
         
         Args:
             buildings (dict): Структура расписания по зданиям
@@ -65,7 +65,24 @@ class HTMLCoordinator:
             str: Путь к созданному HTML файлу
         """
         logger.info(f"Начинаем генерацию полного HTML расписания: {output_html}")
+        html = self.render_document(buildings, spiski_data=spiski_data)
+        self._save_html_file([html], output_html)
+        logger.info(f"HTML расписание создано: {output_html}")
+        return output_html
+
+    def render_document(self, buildings, spiski_data=None, include_blocks=True):
+        """
+        Возвращает HTML документ расписания строкой.
         
+        Args:
+            buildings (dict): Структура расписания по зданиям
+            spiski_data (dict): Справочники для диалогов (spiskiData)
+            include_blocks (bool): False — только каркас (здания, дни, колонки, строки
+                времени); блоки занятий рисует браузер
+            
+        Returns:
+            str: HTML документ
+        """
         # Валидация входных данных
         if not self._validate_buildings_data(buildings):
             raise ValueError("Некорректные данные расписания")
@@ -76,7 +93,8 @@ class HTMLCoordinator:
         html_parts = []
         
         # 1. Генерация структуры документа
-        html_parts.extend(self.structure_generator.generate_document_head(grid_start, spiski_data=spiski_data))
+        html_parts.extend(self.structure_generator.generate_document_head(
+            grid_start, spiski_data=spiski_data, grid_end=grid_end))
         html_parts.append("<body>")
         
         # 2. Генерация панели управления
@@ -86,24 +104,17 @@ class HTMLCoordinator:
         html_parts.extend(self.structure_generator.generate_page_header())
         
         # 4. Генерация контента для каждого здания
-        buildings_count = 0
         for building, data in buildings.items():
             if building.startswith("_"):
                 continue  # Пропускаем служебные ключи
             
-            html_parts.extend(self._generate_building_section(building, data, grid_start, grid_end))
-            buildings_count += 1
+            html_parts.extend(self._generate_building_section(building, data, grid_start, grid_end, include_blocks))
         
         # 5. Завершение документа
         html_parts.extend(self.structure_generator.generate_document_end())
-        
-        # Сохранение файла
-        self._save_html_file(html_parts, output_html)
-        
-        logger.info(f"HTML расписание создано: {output_html} ({buildings_count} зданий)")
-        return output_html
+        return "\n".join(html_parts)
     
-    def _generate_building_section(self, building_name, building_data, grid_start, grid_end):
+    def _generate_building_section(self, building_name, building_data, grid_start, grid_end, include_blocks=True):
         """
         Генерирует секцию HTML для одного здания.
         
@@ -112,6 +123,7 @@ class HTMLCoordinator:
             building_data (dict): Данные здания
             grid_start (int): Начальное время сетки
             grid_end (int): Конечное время сетки
+            include_blocks (bool): Генерировать ли блоки занятий
             
         Returns:
             list: Список HTML строк для здания
@@ -138,10 +150,11 @@ class HTMLCoordinator:
         section_parts.append(table_html)
         
         # Генерация блоков активностей
-        blocks_html = self.block_generator.generate_activity_blocks(
-            building_data, self.days_order, grid_start
-        )
-        section_parts.append(blocks_html)
+        if include_blocks:
+            blocks_html = self.block_generator.generate_activity_blocks(
+                building_data, self.days_order, grid_start
+            )
+            section_parts.append(blocks_html)
         
         # Закрытие контейнера
         section_parts.append(self.structure_generator.generate_container_end())

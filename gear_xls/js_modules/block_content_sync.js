@@ -118,9 +118,6 @@ function syncBlockContent(block) {
     if (typeof updateBlockLessonType === 'function') {
         updateBlockLessonType(block);
     }
-    if (!block.getAttribute('data-block-id') && block.getAttribute('data-lesson-type') === 'group' && typeof window.normalizeGroupBlockRuntimeState === 'function') {
-        window.normalizeGroupBlockRuntimeState(block);
-    }
     if (typeof reapplyLessonTypeFilter === 'function') {
         reapplyLessonTypeFilter();
     }

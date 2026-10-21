@@ -1,4 +1,5 @@
-// A small DOM fixture exercises the actual phase-1 handlers without a browser server.
+// Create and edit dialog helpers of rentals and roles on a small DOM fixture, with blocks
+// drawn by the single lesson renderer.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -74,22 +75,14 @@ const document = {
     getElementById: id => document.body.querySelector('#' + id) || document.head.querySelector('#' + id),
 };
 const requests = [];
-let saved = null;
 const alerts = [];
 const context = vm.createContext({
     document, console, setTimeout, clearTimeout, Date,
     alert: m => alerts.push(m), confirm: () => true,
     gridStart: 540, timeInterval: 5,
     findMatchingColumnInBuilding: () => 0,
-    fetch: async (url, options) => {
-        const payload = options.body ? JSON.parse(options.body) : undefined;
-        requests.push({ url, method: options.method, payload });
-        if (options.method === 'POST') saved = { ...payload, id: 'rental-stable' };
-        if (options.method === 'PUT') saved = { ...saved, ...payload };
-        if (options.method === 'DELETE') saved = null;
-        const data = { ok: true, block: saved, individual_revision: String(requests.length) };
-        return { ok: true, status: 200, text: async () => JSON.stringify(data) };
-    },
+    // The dialog helpers prepare payloads; saving goes through the store of the page.
+    fetch: async url => { requests.push(url); throw new Error('no requests expected: ' + url); },
 });
 context.window = context;
 context.USER_ROLE = 'organizer';
@@ -109,30 +102,22 @@ load('js_modules/block_content_sync.js');
 vm.runInContext(fs.readFileSync(path.join(root, 'gear_xls/js_modules/column_helpers.js'), 'utf8')
     .split('function getHeaderLocalColumnIndex')[0], context);
 load('js_modules/lesson_type_filter.js');
-load('js_modules/export_to_excel.js');
 load('js_modules/trial_ui.js');
 load('static/auth_ui.js');
-context.SchedGenAuthUI.isEditMode = () => true;
 load('static/individual_ui.js', { individualTest: [
-    'enhanceCreateDialog', 'bindEditFormToBlock', 'buildEditPayload', 'buildBlockPayloadFromElement',
-    'interceptCreateSubmit', 'interceptEditSubmit', 'interceptDeleteBlockClick',
-    'captureBlockSnapshot', 'persistChangedBlock', 'applyIndividualState',
+    'enhanceCreateDialog', 'bindEditFormToBlock', 'buildCreatePayload', 'buildEditPayload',
+    'getCreateValidationError', 'getEditValidationError',
 ] });
 context.SchedGenIndividualUI = { enhanceCreateDialog: context.individualTest.enhanceCreateDialog };
-load('static/base_sync_ui.js', { baseTest: ['collectBlocksForPublish', 'buildScheduleSnapshotFromDom', 'isGroupBlockElement', 'normalizeBlocksForSignature'] });
 load('js_modules/editing_update.js');
-if (process.argv.includes('--sync-only')) load('static/lock_ui.js', { lockTest: ['acquireLock'] });
-let conflictSource = fs.readFileSync(path.join(root, 'gear_xls/js_modules/conflict_detector.js'), 'utf8').replace(/\r\n/g, '\n');
-conflictSource = conflictSource.replace('    ensureStyles();\n\n    return {', '    window.conflictTest = { parseBlock };\n    ensureStyles();\n\n    return {');
-// Read the conflict payload; highlighting belongs to phase 2.
-vm.runInContext(conflictSource, context);
-context.ConflictDetector = undefined;
+load('static/lesson_render.js');
 
 const container = document.body.appendChild(new Element());
 container.className = 'schedule-container'; container.setAttribute('data-building', 'Villa');
 const table = container.appendChild(new Element('table')); table.className = 'schedule-grid';
 const head = table.appendChild(new Element('thead'));
 const header = head.appendChild(new Element('th')); header.className = 'day-Mo'; header.textContent = 'Mo 1.01';
+header.setAttribute('data-room', '1.01'); header.setAttribute('data-col', '0');
 context.BuildingService = {
     findScheduleContainerForBuilding: () => container,
     getAvailableBuildings: () => ['Villa'], determineBuildingForBlock: () => 'Villa',
@@ -175,179 +160,43 @@ type.value = 'rental'; type.events.change.forEach(fn => fn());
 assert.equal(createForm.querySelector('#new-subject').value, 'Vermietung');
 assert.equal(createForm.querySelector('#create-trial-dates-section').style.display, 'none');
 assert.equal(createForm.querySelector('#create-rental-dates-section').style.display, '');
+assert.equal(api.getCreateValidationError(createForm), null);
+const created = api.buildCreatePayload(createForm);
+assert.equal(created.lesson_type, 'rental'); assert.deepEqual([...created.rental_dates], []);
+assert.equal(created.teacher, ''); assert.equal(created.students, 'Org & Contact');
+createForm.remove();
 
-function event(target) { return { target, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} }; }
-function current() { return container.querySelector('[data-block-id="rental-stable"]'); }
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-
-// Phase 4: lock acquisition resyncs first; a stale form is neither applied nor retried.
-async function syncScenario() {
-    let editMode = false;
-    Object.assign(context.SchedGenAuthUI, {
-        isEditMode: () => editMode, setEditMode: value => { editMode = !!value; },
-        setNavEditorState() {}, currentUser: () => 'organizer_one', currentRole: () => 'organizer',
-    });
-    Object.assign(context, { setInterval: () => 1, clearInterval() {}, SCHEDULE_HTML_REVISION: 'page-1' });
-    document.documentElement = new Element('html');
-    context.SchedGenIndividualUI.refreshIndividualLayer = data => { api.applyIndividualState(data); return Promise.resolve(data); };
-    const server = { revision: 'rev-1', room: '0.06', html: 'page-1', scheduleStatus: 200 };
-    const calls = [];
-    const stored = () => ({ id: 'rental-stable', building: 'Villa', day: 'Mo', room: server.room, subject: 'Vermietung',
-        teacher: '', students: 'Verein', lesson_type: 'rental', start_time: '10:00', end_time: '11:00', rental_dates: [] });
-    context.fetch = async (url, options = {}) => {
-        const method = options.method || 'GET';
-        const payload = options.body ? JSON.parse(options.body) : undefined;
-        calls.push({ call: method + ' ' + url, payload, editMode });
-        if (method === 'POST' && url === '/api/blocks') throw new TypeError('network down');
-        let status = 200, data = { ok: true };
-        if (url === '/api/lock/acquire') data = { ok: true, version: 7 };
-        if (url === '/api/lock/status') data = { holder: null, version: 8 };
-        if (url === '/api/schedule') {
-            status = server.scheduleStatus;
-            data = { base: [], individual: [stored()], base_revision: null, published_base_available: false,
-                individual_revision: server.revision, schedule_html_revision: server.html };
-        }
-        if (method === 'PUT') {
-            if (payload.expected_individual_revision !== server.revision) {
-                status = 409;
-                data = { ok: false, code: 'INDIVIDUAL_REVISION_CONFLICT', error: 'conflict',
-                    force_individual_refresh: true, individual_revision: server.revision };
-            } else {
-                server.room = payload.room; server.revision = 'rev-saved';
-                data = { ok: true, block: stored(), individual_revision: server.revision };
-            }
-        }
-        return { ok: status < 400, status, text: async () => JSON.stringify(data) };
-    };
-    const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
-    const editFields = room => ({ 'edit-building': 'Villa', 'edit-room': room, 'edit-subject': 'Vermietung',
-        'edit-teacher': '', 'edit-students': 'Verein', 'edit-time': '12:00-13:00' });
-
-    for (const [setup, message] of [[() => { server.scheduleStatus = 500; }, /синхронизировать/],
-        [() => { server.scheduleStatus = 200; server.html = 'page-2'; }, /перегенерировано/]]) {
-        setup(); calls.length = 0; alerts.length = 0;
-        context.lockTest.acquireLock(); await settle();
-        assert.equal(editMode, false);
-        assert.deepEqual(calls.slice(0, 3).map(c => c.call), ['POST /api/lock/acquire', 'GET /api/schedule', 'POST /api/lock/release']);
-        assert.equal(calls[2].payload.version, 7); assert.match(alerts[0], message);
-    }
-    Object.assign(server, { html: 'page-1', revision: 'rev-2', room: '0.08' }); calls.length = 0; alerts.length = 0;
-    context.lockTest.acquireLock(); await settle();
-    assert.equal(editMode, true); assert.equal(calls[1].call, 'GET /api/schedule'); assert.equal(calls[1].editMode, false);
-    assert.equal(context.SchedGenLockUI.getLockVersion(), 7);
-    assert(current().innerHTML.includes('0.08'));
-
-    const stale = form('edit-form', editFields('0.06'));
-    api.bindEditFormToBlock(current());
-    Object.assign(server, { revision: 'rev-3', room: '0.09' });  // saved elsewhere after the form opened
-    for (let attempt = 0; attempt < 2; attempt++) {
-        calls.length = 0;
-        api.interceptEditSubmit(event(stale)); await settle();
-        assert.deepEqual(calls.map(c => c.call), ['PUT /api/blocks/rental-stable', 'GET /api/schedule']);
-        assert.equal(calls[0].payload.expected_individual_revision, 'rev-2'); assert.equal(calls[0].payload.lock_version, 7);
-        assert.match(alerts.at(-1), /после открытия формы/);
-        assert(stale.parentNode); assert.equal(stale.querySelector('#edit-room').value, '0.06');
-        assert.equal(server.room, '0.09');
-    }
-    stale.remove();
-    const reopened = form('edit-form', editFields('0.09'));
-    api.bindEditFormToBlock(current()); calls.length = 0;
-    api.interceptEditSubmit(event(reopened)); await settle(); reopened.remove();
-    assert.equal(calls[0].payload.expected_individual_revision, 'rev-3'); assert.equal(server.revision, 'rev-saved');
-
-    calls.length = 0;
-    api.interceptCreateSubmit(event(createForm)); await settle();
-    assert.deepEqual(calls.map(c => c.call), ['POST /api/blocks']);
-    assert.equal(calls[0].payload.lock_version, 7); assert.equal(calls[0].payload.expected_individual_revision, 'rev-saved');
-    assert.match(alerts.at(-1), /ошибки сети/);
-    console.log(`Lock resync and stale form handling passed (${((performance.now() - started) / 1000).toFixed(3)}s)`);
+function rentalRecord(updates) {
+    return { id: 'rental-stable', version: 4, lesson_type: 'rental', building: 'Villa', day: 'Mo', room: '1.01',
+        subject: 'Vermietung', teacher: '', students: 'Org & Contact', start_time: '10:00', end_time: '11:00',
+        color: '#abcdef', rental_dates: [], metadata: {}, ...updates };
 }
+const editFields = students => ({ 'edit-building': 'Villa', 'edit-room': '1.01', 'edit-subject': 'Vermietung',
+    'edit-teacher': '', 'edit-students': students, 'edit-time': '10:00-11:00' });
 
 async function run() {
-    if (process.argv.includes('--sync-only')) {
-        await syncScenario();
-        return;
-    }
-    if (process.argv.includes('--exchange-only')) {
-        api.applyIndividualState({ individual_revision: 'snapshot-revision', individual: [{
-            id: 'rental-stable', building: 'Villa', day: 'Mo', room: '1.01',
-            subject: 'Other rental name', teacher: '', students: '', lesson_type: 'rental',
-            start_time: '10:00', end_time: '11:00', duration: 60,
-            rental_dates: ['2026-09-28', '2026-10-05'], notes: 'ä & <>', created_by: 'organizer_one',
-        }] });
-        const block = current();
-        const extra = JSON.parse(block.getAttribute('data-block-metadata'));
-        assert.deepEqual(extra, { notes: 'ä & <>', created_by: 'organizer_one' });
-        block.setAttribute('data-start-row', 24);
-        context.syncBlockContent(block);
-        const exported = context.collectScheduleData({ includeHidden: true })[0];
-        assert.equal(exported.block_id, 'rental-stable');
-        assert.equal(exported.lesson_type, 'rental');
-        assert.equal(exported.teacher, ''); assert.equal(exported.students, '');
-        assert.deepEqual(JSON.parse(exported.rental_dates_json), ['2026-09-28', '2026-10-05']);
-        assert.deepEqual(JSON.parse(exported.block_metadata_json), extra);
-        console.log(`Rental metadata rendering/serialization passed (${((performance.now() - started) / 1000).toFixed(3)}s)`);
-        return;
-    }
-    api.interceptCreateSubmit(event(createForm)); await tick();
-    assert.equal(requests[0].payload.lesson_type, 'rental');
-    assert.deepEqual(requests[0].payload.rental_dates, []);
-    createForm.remove();
-    let block = current();
-    assert.equal(block.getAttribute('data-block-id'), 'rental-stable');
+    // A dated rental opens with its dates; the explicit switch to weekly clears them only.
+    let block = context.SchedGenLessonRender.render(rentalRecord({ rental_dates: ['2026-10-05'] }));
     assert.equal(context.SchedGenAuthUI.canMutateBlock('organizer', block), true);
-
-    let editForm = form('edit-form', {
-        'edit-building': 'Villa', 'edit-room': '1.01', 'edit-subject': 'Vermietung',
-        'edit-teacher': '', 'edit-students': 'Org & Contact', 'edit-time': '10:00-11:00',
-    });
+    const editForm = form('edit-form', editFields('Org & Contact'));
     api.bindEditFormToBlock(block);
-    let section = editForm.querySelector('#edit-rental-dates-section');
-    section.querySelector('.rental-frequency').value = 'dates';
-    const chip = section.querySelector('.trial-date-chips').appendChild(new Element('span'));
-    chip.className = 'trial-date-chip'; chip.setAttribute('data-date', '2026-10-05');
-    api.interceptEditSubmit(event(editForm)); await tick();
-    assert.equal(saved.lesson_type, 'rental'); assert.equal(saved.id, 'rental-stable');
-    assert.deepEqual(saved.rental_dates, ['2026-10-05']);
-    block = current();
-    assert(block.innerHTML.includes('05.10.2026'));
-    editForm.remove();
-
-    // Reopening the same ID restores dated frequency. Explicit switch clears dates only.
-    editForm = form('edit-form', {
-        'edit-building': 'Villa', 'edit-room': '1.01', 'edit-subject': 'Vermietung',
-        'edit-teacher': '', 'edit-students': '', 'edit-time': '10:00-11:00',
-    });
-    api.bindEditFormToBlock(block);
-    section = editForm.querySelector('#edit-rental-dates-section');
+    const section = editForm.querySelector('#edit-rental-dates-section');
     assert.equal(section.querySelector('.rental-frequency').value, 'dates');
+    assert.equal(api.getEditValidationError(editForm), null);
+    let payload = api.buildEditPayload(editForm, block);
+    assert.equal(payload.lesson_type, 'rental'); assert.deepEqual([...payload.rental_dates], ['2026-10-05']);
     section.querySelector('.rental-frequency').value = 'weekly';
-    api.interceptEditSubmit(event(editForm)); await tick(); editForm.remove();
-    assert.deepEqual(saved.rental_dates, []); assert.equal(saved.lesson_type, 'rental');
-    block = current();
-    for (const [start, span] of [[24, 12], [24, 18]]) {
-        const snapshot = api.captureBlockSnapshot(block);
-        block.setAttribute('data-start-row', start); block.setAttribute('data-row-span', span);
-        context.syncBlockContent(block);
-        api.persistChangedBlock(block, snapshot); await tick(); block = current();
-        assert.equal(block.getAttribute('data-block-id'), 'rental-stable');
-        assert.equal(saved.lesson_type, 'rental'); assert.deepEqual(saved.rental_dates, []);
-        assert.equal(saved.teacher, ''); assert.equal(saved.students, '');
-    }
-    assert.equal(saved.start_time, '11:00'); assert.equal(saved.end_time, '12:30');
+    payload = api.buildEditPayload(editForm, block);
+    assert.deepEqual([...payload.rental_dates], []); assert.equal(payload.lesson_type, 'rental');
+    assert.equal(payload.teacher, ''); assert.equal(payload.students, 'Org & Contact');
+    editForm.remove();
     assert.equal(context.SchedGenAuthUI.canMutateBlock('organizer', { getAttribute: () => 'group' }), false);
     assert.equal(context.SchedGenAuthUI.canMutateBlock('editor', { getAttribute: () => 'unknown' }), false);
 
+    // Empty teacher and students keep their positions from the block to the edit dialog.
     for (const [teacher, students] of [['', 'Org & Contact'], ['Contact', ''], ['', '']]) {
-        block.innerHTML = `<strong>Vermietung</strong><br>${teacher}<br>${students.replace(/&/g, '&amp;')}<br>1.01<br>11:00-12:30`;
-        const payload = api.buildBlockPayloadFromElement(block);
-        assert.equal(payload.teacher, teacher); assert.equal(payload.students, students);
-        const exported = context.collectScheduleData({ includeHidden: true })[0];
-        assert.equal(exported.teacher, teacher); assert.equal(exported.students, students);
-        assert.equal(exported.block_id, 'rental-stable'); assert.equal(exported.source_layer, 'individual');
-        const conflict = context.conflictTest.parseBlock(block);
-        assert.equal(conflict.teacher, teacher); assert.equal(conflict.students, students);
-        assert.equal(conflict.room, '1.01'); assert.equal(conflict.timeRange, '11:00-12:30');
+        block = context.SchedGenLessonRender.render(rentalRecord({ teacher, students }));
+        assert.deepEqual([...context.readBlockContentLines(block)].slice(1, 5), [teacher, students, '1.01', '10:00-11:00']);
         context.openEditDialog(block, '', '', 'Villa');
         const dialog = document.querySelector('.dialog-overlay');
         assert(dialog.innerHTML.includes(`id="edit-teacher" value="${teacher}"`));
@@ -358,32 +207,6 @@ async function run() {
     assert.equal(block.classList.contains('lesson-type-filter-hidden'), false);
     context.applyLessonTypeFilter('all');
 
-    // Repeated serialization excludes managed origins even when the DOM says group.
-    const group = container.appendChild(new Element()); group.className = 'activity-block';
-    for (const [name, value] of Object.entries({ day: 'Mo', building: 'Villa', 'col-index': '0', 'start-row': '36', 'row-span': '12', 'lesson-type': 'group' })) group.setAttribute('data-' + name, value);
-    group.innerHTML = '<strong>Math</strong><br><br>G1<br>1.01<br>12:00-13:00';
-    block.setAttribute('data-lesson-type', 'group');
-    for (let i = 0; i < 3; i++) {
-        assert.equal(context.baseTest.isGroupBlockElement(block), false);
-        const publication = context.baseTest.collectBlocksForPublish();
-        assert.equal(publication.length, 1); assert.equal(publication[0].subject, 'Math');
-        assert.equal(publication[0].teacher, ''); assert.equal(publication[0].students, 'G1');
-        const fallback = context.baseTest.buildScheduleSnapshotFromDom();
-        assert.equal(fallback.find(b => b.block_id).source_layer, 'individual');
-        assert.equal(context.baseTest.normalizeBlocksForSignature(fallback).length, 1);
-    }
-    block.setAttribute('data-lesson-type', 'rental');
-    // Applying the two layers again must leave one managed ID and one group.
-    for (let i = 0; i < 3; i++) {
-        api.applyIndividualState({
-            base: context.collectScheduleData({ includeHidden: true }).filter(b => !b.block_id),
-            individual: [saved], base_revision: String(i), published_base_available: true,
-            individual_revision: String(i),
-        });
-        block = current();
-        assert.equal(container.querySelectorAll('[data-block-id="rental-stable"]').length, 1);
-        assert.equal(container.querySelectorAll('.activity-block[data-lesson-type="group"]').length, 1);
-    }
     // The shared date UI covers Sunday and does not turn an empty dated selection into weekly.
     const sunday = context.TrialUI.buildRentalDatesSection([]);
     assert(context.TrialUI.validateRentalDates(sunday, 'So'));
@@ -395,12 +218,8 @@ async function run() {
     assert(context.TrialUI.validateRentalDates(sunday, 'Mo'));
     sundayChip.setAttribute('data-date', '2026-02-30');
     assert(context.TrialUI.validateRentalDates(sunday, 'Mo'));
-    assert.equal(context.validateScheduleDataForExcelExport([{ day: 'So', lesson_type: 'rental', rental_dates_json: '["2026-10-04"]' }]).ok, true);
-    assert.equal(context.validateScheduleDataForExcelExport([{ day: 'So', lesson_type: 'rental', rental_dates_json: '[]' }]).ok, false);
-    assert.equal(context.validateScheduleDataForExcelExport([{ day: 'Mo', lesson_type: 'rental', rental_dates_json: 'broken' }]).ok, false);
-    api.interceptDeleteBlockClick(event(block)); await tick();
-    assert.equal(requests.at(-1).method, 'DELETE'); assert.equal(current(), null);
+    assert.deepEqual(requests, []);
     assert.equal(alerts.length, 0, alerts.join('\n'));
-    console.log(`Rental editor handlers passed (${((performance.now() - started) / 1000).toFixed(3)}s)`);
+    console.log(`Rental dialog helpers passed (${((performance.now() - started) / 1000).toFixed(3)}s)`);
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

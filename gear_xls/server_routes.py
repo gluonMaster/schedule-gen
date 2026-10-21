@@ -3,11 +3,11 @@
 """
 Модуль с маршрутами для веб-сервера Flask.
 
-Данные расписания отдаёт и меняет JSON API на базе SQLite (gear_xls.api_routes);
-здесь — вход, страницы, статика, проверки запросов и запуск сервера.
+Данные расписания отдаёт и меняет JSON API на базе SQLite (gear_xls.api_routes),
+страницу редактора строит gear_xls.editor_page; здесь — вход, страницы, статика,
+проверки запросов и запуск сервера.
 """
 
-import json
 import logging
 import os
 import sys
@@ -40,14 +40,13 @@ from gear_xls.runtime_paths import (
     get_js_modules_dir,
     get_project_root,
     get_project_root_id,
-    get_schedule_html_path,
     get_server_log_path,
     get_static_dir,
     load_server_config,
     set_project_root_env,
 )
 
-from gear_xls import api_routes, presence, rooms_report, rooms_routes
+from gear_xls import api_routes, editor_page, presence, rooms_report, rooms_routes
 from gear_xls.auth import authenticate, current_user, get_or_create_secret_key, login_required
 
 
@@ -190,56 +189,7 @@ def logout():
 @app.route("/schedule")
 @login_required
 def schedule():
-    # The page from the database replaces this generated file in phase 03.
-    html_path = get_schedule_html_path()
-    if not os.path.exists(html_path):
-        stub = (
-            "<html><body><p>Расписание ещё не создано. "
-            "Попросите Аллу сгенерировать расписание.</p></body></html>"
-        )
-        response = app.make_response(stub)
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    with open(html_path, "rb") as f:
-        raw_html = f.read()
-    html = raw_html.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-
-    user = current_user()
-    injection = (
-        "<script>\n"
-        f"  window.CURRENT_USER = {json.dumps(user['login'])};\n"
-        f"  window.USER_ROLE = {json.dumps(user['role'])};\n"
-        f"  window.DISPLAY_NAME = {json.dumps(user['display_name'])};\n"
-        "</script>\n"
-        '<link rel="stylesheet" href="/static/nav.css">\n'
-    )
-    if "</head>" in html:
-        html = html.replace("</head>", injection + "</head>", 1)
-    else:
-        html = injection + html
-
-    auth_ui_tag = (
-        '<script src="/static/auth_ui.js?v=20261002_editor1"></script>\n'
-        '<script src="/static/base_sync_ui.js?v=20261001_rental4"></script>\n'
-        '<script src="/static/lock_ui.js?v=20261001_rental4"></script>\n'
-        '<script src="/js_modules/trial_ui.js?v=20261002_rental7"></script>\n'
-        '<script src="/js_modules/conflict_detector.js?v=20261001_rental6"></script>\n'
-        '<script src="/static/individual_ui.js?v=20261002_editor1"></script>\n'
-        # Load the search scaffold after the existing schedule UI so it can
-        # reuse the injected nav slot and exposed auth/base/individual APIs.
-        '<script src="/static/schedule_search_ui.js"></script>\n'
-        '<script src="/static/rooms_schedule_focus.js?v=20260521_3"></script>\n'
-        '<script src="/static/backup_ui.js"></script>\n'
-    )
-    if "</body>" in html:
-        html = html.replace("</body>", auth_ui_tag + "</body>", 1)
-    else:
-        html += auth_ui_tag
-
-    response = app.make_response(html)
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return editor_page.schedule_page(current_user())
 
 
 @app.route("/")

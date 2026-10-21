@@ -28,14 +28,9 @@
   ];
 
   var isEditMode = false;
-  var allowUnsafeNavigation = false;
 
   function currentRole() {
     return window.USER_ROLE || "viewer";
-  }
-
-  function baseSyncUi() {
-    return window.SchedGenBaseSyncUI || null;
   }
 
   function currentUser() {
@@ -114,7 +109,6 @@
     ensureBaseStyles();
     syncShellOffsets();
     ensureDomObserver();
-    attachNavigationGuards();
     applyRoleRestrictions(currentRole());
     syncShellOffsets();
     ensureResizeHandler();
@@ -466,90 +460,6 @@
       });
   }
 
-  function attachNavigationGuards() {
-    if (document.body.__authUiNavigationGuardsAttached) {
-      return;
-    }
-
-    document.body.__authUiNavigationGuardsAttached = true;
-
-    document.addEventListener(
-      "click",
-      function (event) {
-        var link = event.target.closest ? event.target.closest("#schedgen-nav a[href]") : null;
-
-        if (!link || allowUnsafeNavigation || !shouldGuardNavigation(link.href)) {
-          return;
-        }
-
-        event.preventDefault();
-        confirmNavigationAway(function () {
-          allowAndContinue(function () {
-            window.location.href = link.href;
-          });
-        });
-      },
-      true
-    );
-
-    document.addEventListener(
-      "submit",
-      function (event) {
-        var form = event.target;
-
-        if (
-          !form ||
-          allowUnsafeNavigation ||
-          !form.action ||
-          !/\/logout(?:\?|$)/.test(form.action)
-        ) {
-          return;
-        }
-
-        event.preventDefault();
-        confirmNavigationAway(function () {
-          allowAndContinue(function () {
-            form.submit();
-          });
-        });
-      },
-      true
-    );
-
-    window.addEventListener("beforeunload", function (event) {
-      if (allowUnsafeNavigation || !hasUnpublishedChanges()) {
-        return;
-      }
-      event.preventDefault();
-      event.returnValue = "";
-    });
-  }
-
-  function shouldGuardNavigation(href) {
-    var url;
-
-    if (!href || !hasUnpublishedChanges()) {
-      return false;
-    }
-    try {
-      url = new URL(href, window.location.href);
-    } catch (error) {
-      return false;
-    }
-    if (url.origin !== window.location.origin) {
-      return false;
-    }
-    return url.pathname !== window.location.pathname || url.search !== window.location.search;
-  }
-
-  function hasUnpublishedChanges() {
-    return !!(
-      baseSyncUi() &&
-      typeof baseSyncUi().hasUnpublishedGroupChanges === "function" &&
-      baseSyncUi().hasUnpublishedGroupChanges()
-    );
-  }
-
   function refreshCompactRowsAfterEditModeChange() {
     if (
       window.ScheduleCompactRows &&
@@ -559,47 +469,6 @@
     } else if (typeof window.updateActivityPositions === "function") {
       window.updateActivityPositions();
     }
-  }
-
-  function confirmNavigationAway(continueAction) {
-    var baseUi = baseSyncUi();
-
-    if (!hasUnpublishedChanges()) {
-      continueAction();
-      return;
-    }
-
-    if (
-      window.confirm(
-        "Есть неопубликованные изменения группового расписания. Нажмите OK, чтобы опубликовать их сейчас."
-      )
-    ) {
-      if (!baseUi || typeof baseUi.publishScheduleForNavigation !== "function") {
-        return;
-      }
-      Promise.resolve(baseUi.publishScheduleForNavigation()).then(function (published) {
-        if (published) {
-          continueAction();
-        }
-      });
-      return;
-    }
-
-    if (
-      window.confirm(
-        "Перейти без публикации? Неопубликованные изменения будут потеряны."
-      )
-    ) {
-      continueAction();
-    }
-  }
-
-  function allowAndContinue(callback) {
-    allowUnsafeNavigation = true;
-    callback();
-    window.setTimeout(function () {
-      allowUnsafeNavigation = false;
-    }, 1000);
   }
 
   function setEditMode(enabled) {

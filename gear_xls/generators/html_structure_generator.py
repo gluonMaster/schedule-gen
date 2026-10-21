@@ -6,11 +6,9 @@
 подключение стилей и JavaScript.
 """
 
-import os
-import uuid
 import logging
-from html_styles import get_css_styles
-from html_javascript import get_javascript
+from gear_xls.html_styles import get_css_styles
+from gear_xls.html_javascript import get_javascript
 from gear_xls.day_constants import WEB_EDITOR_DAYS
 
 # Настройка логирования
@@ -44,12 +42,13 @@ class HTMLStructureGenerator:
         self.border_width = border_width
         logger.debug(f"Инициализирован HTMLStructureGenerator: interval={time_interval}, border={border_width}")
     
-    def generate_document_head(self, grid_start=9*60, spiski_data=None):
+    def generate_document_head(self, grid_start=9*60, spiski_data=None, grid_end=20*60):
         """
         Генерирует head секцию HTML документа.
 
         Args:
             grid_start (int): Начало сетки в минутах (передаётся в JS как глобал gridStart)
+            grid_end (int): Конец сетки в минутах (глобал gridEnd)
 
         Returns:
             list: Список строк HTML для head секции
@@ -75,7 +74,7 @@ class HTMLStructureGenerator:
         # Встроенный JavaScript
         head_parts.append(get_javascript(cellHeight, dayCellWidth, headerHeight, days_order,
                                        self.time_interval, self.border_width, grid_start,
-                                       spiski_data=spiski_data))
+                                       spiski_data=spiski_data, grid_end=grid_end))
 
         head_parts.append("</head>")
         
@@ -84,34 +83,24 @@ class HTMLStructureGenerator:
     
     def generate_control_panel(self):
         """
-        Генерирует панель управления с кнопками.
+        Генерирует панель управления: меню (фильтр типов занятий) и кнопки дней.
         
         Returns:
             list: Список строк HTML для панели управления
         """
         days_order = list(WEB_EDITOR_DAYS)
-        csrf_token = str(uuid.uuid4())
         
         panel_parts = [
             '<div class="sticky-buttons">',
             '<button id="menuButton" onclick="toggleMenu()">&#9776; Меню</button>',
-            '<div id="menuDropdown">',
-            '  <div class="menu-item" id="menuItemNewSchedule" onclick="handleNewSchedule()">Создать новое расписание</div>',
-            '  <div class="menu-item" id="menuItemAddColumn" onclick="openAddColumnDialog()">Добавить колонку</div>',
-            '  <div class="menu-item" id="menu-publish-item" style="display:none">Опубликовать расписание</div>',
-            '</div>',
+            '<div id="menuDropdown"></div>',
         ]
         
         # Кнопки показа/скрытия дней
         for day in days_order:
             panel_parts.append(f'<button class="toggle-day-button" data-day="{day}" onclick="toggleDay(this, \'{day}\')">+/- {day}</button>')
         
-        # Кнопки управления
-        panel_parts.extend([
-            '<button id="exportToExcel">Экспорт в Excel</button>',
-            f'<input type="hidden" id="csrf_token" value="{csrf_token}">',
-            '</div>'
-        ])
+        panel_parts.append('</div>')
         
         logger.debug("Сгенерирована панель управления с кнопками")
         return panel_parts
@@ -205,8 +194,7 @@ class HTMLStructureGenerator:
             'features': [
                 'document_structure',
                 'control_panel',
-                'responsive_headers',
-                'csrf_protection'
+                'responsive_headers'
             ]
         }
     

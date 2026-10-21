@@ -110,17 +110,6 @@ def _write_request(*required):
     return types, data, epoch, None
 
 
-def _view(state):
-    return {
-        "epoch": state["epoch"],
-        "data_version": state["data_version"],
-        "lessons": state["lessons"],
-        "columns": room_columns(state["lessons"], state["columns"]),
-        "conflicts": schedule_conflicts.find_conflicts(state["lessons"], _today()),
-        "catalog": sorted_catalog(state["catalog"]),
-    }
-
-
 def _saved_lesson(conn, result):
     lessons = repository.read_state(conn)["lessons"]
     return jsonify({
@@ -150,7 +139,7 @@ def _cleanup_trials_if_due(conn):
 def get_schedule():
     with _db() as conn:
         state = repository.read_state(conn)
-    return jsonify({"ok": True, **_view(state), "server_date": _today().isoformat(), "last_publication": None})
+    return jsonify({"ok": True, **schedule_view.snapshot(state)})
 
 
 @bp.route("/api/changes")

@@ -611,13 +611,6 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
             // Создаем новый блок с учетом здания
             createNewBlock(building, day, finalColIndex, subject, teacher, students, trimmedRoom, timeRange, backgroundColor);
             
-            // Проверяем конфликты после создания блока (setTimeout даёт DOM обновиться)
-            setTimeout(function() {
-                if (typeof ConflictDetector !== 'undefined') {
-                    ConflictDetector.highlightConflicts();
-                }
-            }, 0);
-            
             return false;
         });
     }

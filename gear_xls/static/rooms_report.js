@@ -7,7 +7,6 @@ var _requestedDurationMinutes = 0;
 var _searchMode = "room";
 var _requestedTimeFromMinutes = -1;
 var _requestedTimeToMinutes = -1;
-var _roomsNavigationBusy = false;
 
 var DAY_ORDER = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 var BUILDING_ORDER = ["Villa", "Kolibri"];
@@ -240,17 +239,6 @@ function showNavigationStatus(message, type, buttonOptions) {
   }
 }
 
-function isEditableRole() {
-  return ["admin", "editor", "organizer"].indexOf(window.USER_ROLE || "") !== -1;
-}
-
-function setAvailableRoomLinksBusy(busy) {
-  _roomsNavigationBusy = !!busy;
-  Array.prototype.slice.call(document.querySelectorAll(".available-room-link")).forEach(function(button) {
-    button.disabled = !!busy;
-  });
-}
-
 function readNavigationTarget(button) {
   return {
     building: button.getAttribute("data-building") || "",
@@ -277,109 +265,6 @@ function navigateToScheduleTarget(target) {
   window.location.href = buildScheduleNavigationUrl(target);
 }
 
-function lockApiRequest(url, method) {
-  return fetch(url, {
-    method: method || "GET",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: method && method !== "GET" && method !== "DELETE" ? "{}" : undefined,
-  }).then(function(response) {
-    if (response.status === 401) {
-      window.location.href = "/login";
-      return null;
-    }
-    return response.text().then(function(text) {
-      var data = {};
-
-      if (text) {
-        try {
-          data = JSON.parse(text);
-        } catch (error) {
-          data = {};
-        }
-      }
-      return { response: response, data: data };
-    });
-  });
-}
-
-function showLockUnavailable(target, data) {
-  var holder = (data && data.holder) || "другой пользователь";
-  var message = "Редактирование сейчас невозможно: расписание редактирует " + holder + ".";
-
-  if ((window.USER_ROLE || "") !== "admin") {
-    showNavigationStatus(message, "error");
-    return;
-  }
-
-  showNavigationStatus(message, "error", {
-    label: "Снять блокировку",
-    onClick: function() {
-      forceReleaseLockAndNavigate(target, holder);
-    },
-  });
-}
-
-function acquireLockAndNavigate(target) {
-  if (!isEditableRole()) {
-    showNavigationStatus("Для подготовки места в расписании нужен доступ к редактированию.", "error");
-    return;
-  }
-  if (_roomsNavigationBusy) {
-    return;
-  }
-
-  setAvailableRoomLinksBusy(true);
-  showNavigationStatus("Проверяю доступ к редактированию...", "");
-
-  lockApiRequest("/api/lock/acquire", "POST")
-    .then(function(result) {
-      var data;
-
-      if (!result) return;
-      data = result.data || {};
-      if (data.ok || data.holder === window.CURRENT_USER) {
-        navigateToScheduleTarget(target);
-        return;
-      }
-
-      showLockUnavailable(target, data);
-      setAvailableRoomLinksBusy(false);
-    })
-    .catch(function(error) {
-      showNavigationStatus("Не удалось проверить доступ к редактированию: " + error.message, "error");
-      setAvailableRoomLinksBusy(false);
-    });
-}
-
-function forceReleaseLockAndNavigate(target, holder) {
-  if (!window.confirm("Принудительно завершить сессию редактирования пользователя " + holder + "?")) {
-    return;
-  }
-
-  setAvailableRoomLinksBusy(true);
-  showNavigationStatus("Снимаю блокировку редактирования...", "");
-
-  lockApiRequest("/api/lock", "DELETE")
-    .then(function(result) {
-      if (!result) return;
-      if (!result.response.ok || !result.data || !result.data.ok) {
-        showNavigationStatus("Не удалось снять блокировку редактирования.", "error");
-        setAvailableRoomLinksBusy(false);
-        return;
-      }
-
-      setAvailableRoomLinksBusy(false);
-      acquireLockAndNavigate(target);
-    })
-    .catch(function(error) {
-      showNavigationStatus("Не удалось снять блокировку: " + error.message, "error");
-      setAvailableRoomLinksBusy(false);
-    });
-}
-
 function initAvailableRoomNavigation() {
   var report = document.getElementById("free-windows");
 
@@ -390,7 +275,8 @@ function initAvailableRoomNavigation() {
 
     if (!button || !report.contains(button)) return;
     event.preventDefault();
-    acquireLockAndNavigate(readNavigationTarget(button));
+    // The schedule shows the free place for viewing: no editing session is needed.
+    navigateToScheduleTarget(readNavigationTarget(button));
   });
 }
 

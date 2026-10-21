@@ -437,5 +437,11 @@ def get_css_styles(cellHeight, dayCellWidth, timeColWidth, borderWidth=1):
          width: 100%;
          margin-bottom: 2px;
       }}
+
+      /* Lessons in a schedule conflict reported by the server */
+      .activity-block.conflict-block {{
+         outline: 2px solid #e53935 !important;
+         box-shadow: 0 0 0 3px rgba(229, 57, 53, 0.35) !important;
+      }}
     </style>
     """

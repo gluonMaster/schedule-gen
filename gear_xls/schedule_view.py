@@ -2,6 +2,7 @@
 import re
 from datetime import date
 
+from gear_xls import schedule_conflicts
 from gear_xls.day_constants import WEB_EDITOR_DAYS
 from gear_xls.utils import room_sort_key
 
@@ -49,3 +50,18 @@ def room_columns(lessons, explicit_columns):
 
 def sorted_catalog(catalog):
     return {key: sorted(values, key=natural_key) for key, values in catalog.items()}
+
+
+def snapshot(state):
+    """The answer of GET /api/schedule (without "ok") for one read of the database."""
+    today = local_today()
+    return {
+        "epoch": state["epoch"],
+        "data_version": state["data_version"],
+        "lessons": state["lessons"],
+        "columns": room_columns(state["lessons"], state["columns"]),
+        "conflicts": schedule_conflicts.find_conflicts(state["lessons"], today),
+        "catalog": sorted_catalog(state["catalog"]),
+        "server_date": today.isoformat(),
+        "last_publication": None,
+    }

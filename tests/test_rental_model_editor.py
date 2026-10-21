@@ -1,8 +1,8 @@
-"""Managed rental model of the JSON editor layer, restore validation and delivered editor code.
+"""Managed rental model of the JSON editor layer and restore validation.
 
-The rental API scenarios run on the database API: tests/test_schedule_api*.py.
+The rental API scenarios run on the database API: tests/test_schedule_api*.py; the
+delivered editor page: tests/test_schedule_page.py.
 """
-import importlib
 import json
 import sys
 from datetime import date
@@ -35,24 +35,6 @@ def isolated_individual_file(tmp_path, monkeypatch):
     monkeypatch.setattr(state_manager, "SCHEDULE_HTML_PATH", str(tmp_path / "missing.html"))
     monkeypatch.setattr(state_manager, "_today_local_date", lambda: date(2026, 10, 1))
     return ind_path
-
-
-@pytest.fixture
-def routes(tmp_path, monkeypatch):
-    # Import-time logging/secret-key creation also stays outside the working copy.
-    for name in ("gear_xls", "xlsx_initial", "visualiser"):
-        (tmp_path / name).mkdir()
-    (tmp_path / "gui.py").touch()
-    (tmp_path / "gear_xls" / "server_routes.py").touch()
-    monkeypatch.setenv("SCHEDGEN_PROJECT_ROOT", str(tmp_path))
-    module = importlib.import_module("gear_xls.server_routes")
-    module.app.config.update(TESTING=True)
-    return module
-
-
-def login(client, role):
-    with client.session_transaction() as session:
-        session.update(login="operator", display_name="Test", role=role)
 
 
 @pytest.mark.parametrize("updates,error", [
@@ -144,33 +126,3 @@ def test_generated_block_preserves_empty_positions_dates_and_id(teacher, student
     assert parsed["id"] == "stable-id" and parsed["lesson_type"] == "rental"
     assert (parsed["teacher"], parsed["students"], parsed["room"]) == (teacher, students, "1.01")
     assert parsed["rental_dates"] == ["2026-10-05"]
-
-
-def test_generator_and_route_deliver_updated_editor_code(routes, tmp_path, monkeypatch):
-    from gear_xls.html_javascript import get_javascript
-    js = get_javascript(15, 100, 45, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"], 5)
-    for name in ("block_creation_dialog", "editing_update", "lesson_type_filter", "export_to_excel", "block_content_sync", "conflict_detector"):
-        assert (PROJECT_ROOT / "gear_xls" / "js_modules" / f"{name}.js").read_text(encoding="utf-8") in js
-    html_path = tmp_path / "test-schedule.html"
-    html_path.write_text("<html><head></head><body></body></html>", encoding="utf-8")
-    monkeypatch.setattr(routes, "get_schedule_html_path", lambda: str(html_path))
-    monkeypatch.setattr(routes, "get_static_dir", lambda: str(PROJECT_ROOT / "gear_xls" / "static"))
-    monkeypatch.setattr(routes, "get_js_modules_dir", lambda: str(PROJECT_ROOT / "gear_xls" / "js_modules"))
-    with routes.app.test_client() as client:
-        login(client, "organizer")
-        html = client.get("/schedule").get_data(as_text=True)
-        for url, file in [
-            ("/static/individual_ui.js", "static/individual_ui.js"),
-            ("/static/base_sync_ui.js", "static/base_sync_ui.js"),
-            ("/static/auth_ui.js", "static/auth_ui.js"),
-            ("/js_modules/trial_ui.js", "js_modules/trial_ui.js"),
-            ("/js_modules/conflict_detector.js", "js_modules/conflict_detector.js"),
-            ("/static/lock_ui.js", "static/lock_ui.js"),
-        ]:
-            version = {"conflict_detector": "20261001_rental6", "base_sync_ui": "20261001_rental4",
-                       "lock_ui": "20261001_rental4", "auth_ui": "20261002_editor1",
-                       "individual_ui": "20261002_editor1"}.get(url.rsplit("/", 1)[1][:-3], "20261002_rental7")
-            assert f'{url}?v={version}' in html
-            response = client.get(url + "?v=" + version)
-            assert response.status_code == 200
-            assert response.data == (PROJECT_ROOT / "gear_xls" / file).read_bytes()

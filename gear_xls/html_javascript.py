@@ -4,8 +4,11 @@
 """
 import os
 import json
+import logging
 
-def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_interval, borderWidth=1, grid_start=9*60, spiski_data=None):
+logger = logging.getLogger(__name__)
+
+def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_interval, borderWidth=1, grid_start=9*60, spiski_data=None, grid_end=20*60):
     """
     Возвращает строку с JavaScript-кодом для интерактивности HTML-расписания.
 
@@ -17,6 +20,7 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
         time_interval (int): Интервал времени в минутах
         borderWidth (int): Толщина границы ячейки в пикселях
         grid_start (int): Начало сетки в минутах (например, 9*60 = 540 для 09:00)
+        grid_end (int): Конец сетки в минутах (время последней строки)
 
     Returns:
         str: JavaScript-код
@@ -39,6 +43,8 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
         var borderWidth = {float(borderWidth)};
         var gridStart = {int(grid_start)};
         window.gridStart = gridStart;
+        var gridEnd = {int(grid_end)};
+        window.gridEnd = gridEnd;
 
         // Глобальные переменные для отслеживания состояния
         window.editDialogOpen = false;
@@ -88,7 +94,6 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
         'column_delete',   # Модуль удаления колонок и кнопок удаления
         'color_utils',     # Модуль для работы с цветами
         'adaptive_text_color',  # Модуль для адаптивного изменения цвета текста
-        'export_to_excel', # Модуль для экспорта расписания в Excel
         'menu'             # Модуль меню и создания нового расписания
     ]
     
@@ -102,7 +107,6 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
         'compact_rows',
         'cell_hover_hint',
         'block_content_sync',   # NEW: must be after column_helpers (extractRoomFromDayHeader, in base_module_names)
-        'conflict_detector',    # depends on block_utils
         'block_positioning',    # calls syncBlockContent after positionNewBlock
         'block_event_handlers',
         'quick_add_mode',
@@ -113,38 +117,18 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
         'app_initialization'    # last: calls initBlockResize()
     ]
     
-    # Загружаем содержимое модулей
+    # Загружаем содержимое модулей (страница строится при каждом запросе, поэтому без отладочного вывода)
     js_modules = {}
-    
-    # Загружаем содержимое базовых модулей
-    for module_name in base_module_names:
-        # Обрабатываем путь для модулей в подпапках (например, services/building_service)
-        if '/' in module_name:
-            module_path = os.path.join(js_dir, f"{module_name}.js")
-        else:
-            module_path = os.path.join(js_dir, f"{module_name}.js")
-            
-        try:
-            with open(module_path, 'r', encoding='utf-8') as f:
-                js_modules[module_name] = f.read()
-                print(f"Loaded JS module: {module_name}")  # Для отладки
-        except FileNotFoundError:
-            # Если файл не найден, добавляем заглушку с предупреждением
-            js_modules[module_name] = f"// ВНИМАНИЕ: Модуль {module_name}.js не найден по пути {module_path}"
-            print(f"WARNING: JS module not found: {module_path}")
-    
-    # Загружаем содержимое модулей добавления блоков
-    for module_name in add_blocks_module_names:
+    for module_name in base_module_names + add_blocks_module_names:
         module_path = os.path.join(js_dir, f"{module_name}.js")
         try:
             with open(module_path, 'r', encoding='utf-8') as f:
                 js_modules[module_name] = f.read()
-                print(f"Loaded JS module: {module_name}")  # Для отладки
         except FileNotFoundError:
-            # Если файл не найден, добавляем заглушку
+            # Если файл не найден, добавляем заглушку с предупреждением
             js_modules[module_name] = f"// ВНИМАНИЕ: Модуль {module_name}.js не найден по пути {module_path}"
-            print(f"WARNING: JS module not found: {module_path}")
-    
+            logger.warning("JS module not found: %s", module_path)
+
     # Формируем полный JavaScript-код
     full_js = f"""
     <script>
@@ -178,9 +162,6 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
             
             {js_modules.get('adaptive_text_color', '')}
             
-            // Подключение модуля экспорта в Excel
-            {js_modules.get('export_to_excel', '')}
-
             // Подключение модуля меню и управления колонками
             {js_modules.get('menu', '')}
             
@@ -202,8 +183,6 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
 
             // Синхронизация текста блока после перемещения
             {js_modules.get('block_content_sync', '')}
-
-            {js_modules.get('conflict_detector', '')}
 
             {js_modules.get('block_positioning', '')}
 

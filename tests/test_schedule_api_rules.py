@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from conftest import NEXT_DATE, lesson
-from gear_xls import lesson_rules, rooms_routes
+from gear_xls import lesson_rules
 from gear_xls.services.color_service import ColorService
 from gear_xls.storage.db import get_meta, set_meta, write_transaction
 
@@ -220,4 +220,3 @@ def test_room_report_reads_the_database(schedule_api):
     assert villa["days"]["So"]["1.01"][0]["trial_dates"] == ["2026-10-04"]
     assert data["buildings"]["Kolibri"]["days"]["Sa"]["0.01"][0]["end"] == "21:00"
     assert api.journal() == before
-    assert "rooms_report.js?v=20261001_rental2" in rooms_routes.ROOMS_PAGE_TEMPLATE

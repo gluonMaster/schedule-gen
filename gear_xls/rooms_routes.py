@@ -2,13 +2,15 @@ import json
 
 from flask import Blueprint, jsonify, make_response
 
+from gear_xls.asset_versions import asset_url
+
 
 ROOMS_PAGE_TEMPLATE = """<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <title>Аудитории - SchedGen</title>
-<link rel="stylesheet" href="/static/nav.css">
+<link rel="stylesheet" href="{{ nav_css }}">
 <style>
 body { font-family: sans-serif; margin: 0; padding-top: calc(var(--schedgen-nav-height) + 4px); background: #fafafa; }
 #rooms-controls { padding: 12px 16px; background: #fff; border-bottom: 1px solid #ddd;
@@ -128,8 +130,8 @@ td.slot-free { background: #fff; }
   </table>
 </div>
 <div id="free-windows"></div>
-<script src="/static/auth_ui.js"></script>
-<script src="/static/rooms_report.js?v=20261001_rental2"></script>
+<script src="{{ auth_ui_js }}"></script>
+<script src="{{ rooms_report_js }}"></script>
 </body>
 </html>"""
 
@@ -164,6 +166,9 @@ def configure(login_required, current_user, rooms_report, page_template=None):
             _page_template.replace("{{ current_user }}", json.dumps(user["login"]))
             .replace("{{ user_role }}", json.dumps(user["role"]))
             .replace("{{ display_name }}", json.dumps(user["display_name"]))
+            .replace("{{ nav_css }}", asset_url("static/nav.css"))
+            .replace("{{ auth_ui_js }}", asset_url("static/auth_ui.js"))
+            .replace("{{ rooms_report_js }}", asset_url("static/rooms_report.js"))
         )
         response = make_response(html)
         response.headers["Cache-Control"] = "no-store"

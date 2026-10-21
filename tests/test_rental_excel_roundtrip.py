@@ -126,7 +126,6 @@ def test_python_workbook_boundaries_and_editor_output(tmp_path, monkeypatch):
     assert "data-lesson-type='rental'" not in html
     assert "data-lesson-type='trial'" not in html
     assert "data-lesson-type='group'" in html
-    assert 'block_metadata_json' in html  # current inline exporter was delivered
     monkeypatch.setattr(integration, 'get_schedule_state_dir', lambda: str(tmp_path / 'state'))
     # Phase 4 applies a snapshot only to the state it was exported from.
     (tmp_path / 'state').mkdir()

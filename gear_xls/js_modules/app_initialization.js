@@ -26,14 +26,10 @@ function initializeApplication() {
     
     initDragAndDrop();
     initBlockEditing();
-    if (typeof initSaveExport === 'function') {
-        initSaveExport();
-    }
     initAddBlocks();  // Инициализация нового модуля
     initDeleteBlocks(); // Инициализация модуля удаления блоков
     initDeleteBlocksObserver(); // Инициализация наблюдателя за блоками
     initAdaptiveTextColor(); // Инициализация адаптивного цвета текста
-    initExcelExport(); // Инициализация функции экспорта в Excel
 
     if (typeof initMenu === 'function') {
         initMenu(); // Инициализация меню и управления колонками
