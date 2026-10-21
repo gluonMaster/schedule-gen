@@ -1,0 +1,82 @@
+"""Schema of the schedule database, versioned by PRAGMA user_version.
+
+Each step runs inside the caller's write transaction. Statements are executed one
+by one: sqlite3.executescript() would commit the open transaction first.
+"""
+import json
+
+SCHEMA_VERSION = 1
+INITIAL_EPOCH = 1
+CATALOG_KEYS = ("subjects", "groups", "teachers", "rooms_Villa", "rooms_Kolibri")
+
+_DAYS_SQL = "('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So')"
+_CATALOGS_SQL = "(" + ", ".join(f"'{key}'" for key in CATALOG_KEYS) + ")"
+
+_V1 = (
+    # Epoch, migration details, cleanup and publication marks; values are JSON.
+    """CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID""",
+    # All lessons of all types. Derived grid values (rows, columns, duration) are not stored.
+    f"""CREATE TABLE lessons (
+        id TEXT PRIMARY KEY,
+        lesson_type TEXT NOT NULL
+            CHECK (lesson_type IN ('group', 'individual', 'nachhilfe', 'trial', 'rental')),
+        building TEXT NOT NULL CHECK (building <> ''),
+        day TEXT NOT NULL CHECK (day IN {_DAYS_SQL}),
+        room TEXT NOT NULL CHECK (room <> ''),
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL CHECK (end_time > start_time),
+        subject TEXT NOT NULL CHECK (subject <> ''),
+        teacher TEXT NOT NULL DEFAULT '',
+        students TEXT NOT NULL DEFAULT '',
+        color TEXT,
+        trial_dates TEXT CHECK ((lesson_type = 'trial') = (trial_dates IS NOT NULL)),
+        rental_dates TEXT CHECK ((lesson_type = 'rental') = (rental_dates IS NOT NULL)),
+        metadata TEXT NOT NULL DEFAULT '{{}}',
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)
+    )""",
+    "CREATE INDEX lessons_by_column ON lessons (building, day, room)",
+    # Explicit room columns, including empty ones; the page adds the rooms of lessons.
+    f"""CREATE TABLE room_columns (
+        building TEXT NOT NULL CHECK (building <> ''),
+        day TEXT NOT NULL CHECK (day IN {_DAYS_SQL}),
+        room TEXT NOT NULL CHECK (room <> ''),
+        PRIMARY KEY (building, day, room)
+    ) WITHOUT ROWID""",
+    # value_key = value.casefold(): unique ignoring case, also for non-ASCII letters.
+    f"""CREATE TABLE catalog_items (
+        id INTEGER PRIMARY KEY,
+        catalog TEXT NOT NULL CHECK (catalog IN {_CATALOGS_SQL}),
+        value TEXT NOT NULL CHECK (value <> ''),
+        value_key TEXT NOT NULL,
+        UNIQUE (catalog, value_key)
+    )""",
+    # The last seq is the data_version. States are full JSON records before/after.
+    """CREATE TABLE change_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        changed_at TEXT NOT NULL,
+        author TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
+        entity TEXT NOT NULL CHECK (entity IN ('lesson', 'column', 'catalog')),
+        entity_id TEXT NOT NULL,
+        lesson_type TEXT,
+        before_json TEXT,
+        after_json TEXT
+    )""",
+    "CREATE INDEX change_log_by_entity ON change_log (entity, entity_id, seq)",
+)
+
+
+def migrate_step(conn, version, now):
+    """Bring the schema from version - 1 to version."""
+    if version == 1:
+        for statement in _V1:
+            conn.execute(statement)
+        conn.executemany(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            [("epoch", json.dumps(INITIAL_EPOCH)), ("created_at", json.dumps(now))],
+        )
+        return
+    raise ValueError(f"No schema step to v{version}")

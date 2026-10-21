@@ -42,6 +42,7 @@ from gear_xls.runtime_paths import (
     get_schedule_html_path,
     get_server_log_path,
     get_spiski_dir,
+    SPISKI_FILE_MAP,
     get_static_dir,
     load_server_config,
     set_project_root_env,
@@ -366,14 +367,6 @@ ROOMS_PAGE_TEMPLATE = rooms_routes.ROOMS_PAGE_TEMPLATE
 
 EXCEL_EXPORTS_DIR = get_excel_exports_dir()
 SPISKI_DIR = get_spiski_dir()
-SPISKI_FILE_MAP = {
-    "subjects": "disciplins.txt",
-    "groups": "groups.txt",
-    "teachers": "teachers.txt",
-    "rooms_Villa": "kabinets_Villa.txt",
-    "rooms_Kolibri": "kabinets_Kolibri.txt",
-}
-
 rooms_routes.configure(login_required, current_user, rooms_report, ROOMS_PAGE_TEMPLATE)
 app.register_blueprint(rooms_routes.bp)
 

@@ -20,6 +20,15 @@ DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 5000
 HEALTH_PATH = "/health"
 HEALTH_MARKER = "Excel Export Server is running!"
+DATABASE_FILENAME = "schedgen.sqlite3"
+# Catalog key -> file in spiski/ (the editor's former reference lists).
+SPISKI_FILE_MAP = {
+    "subjects": "disciplins.txt",
+    "groups": "groups.txt",
+    "teachers": "teachers.txt",
+    "rooms_Villa": "kabinets_Villa.txt",
+    "rooms_Kolibri": "kabinets_Kolibri.txt",
+}
 
 
 def normalize_project_root(path: str) -> str:
@@ -232,6 +241,10 @@ def get_base_schedule_path(project_root: str | None = None) -> str:
 
 def get_individual_lessons_path(project_root: str | None = None) -> str:
     return os.path.join(get_schedule_state_dir(project_root), "individual_lessons.json")
+
+
+def get_database_path(project_root: str | None = None) -> str:
+    return os.path.join(get_schedule_state_dir(project_root), DATABASE_FILENAME)
 
 
 def get_lock_json_path(project_root: str | None = None) -> str:

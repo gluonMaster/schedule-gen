@@ -1,0 +1,337 @@
+"""Transactional reads and writes of the schedule database.
+
+Every public function takes an open connection (gear_xls.storage.db.connect) and
+runs exactly one transaction. Writes compare the epoch and the record version
+inside that transaction and append one change_log row per changed entity. Roles
+and HTTP mapping belong to the API layer.
+"""
+import json
+import uuid
+from dataclasses import dataclass
+from datetime import date
+
+from gear_xls import lesson_rules
+from gear_xls.day_constants import WEB_EDITOR_DAY_SET
+from gear_xls.room_name_utils import normalize_room_name
+from gear_xls.storage.db import StorageError, get_meta, read_transaction, set_meta, utc_now, write_transaction
+from gear_xls.storage.records import LESSON_FIELDS, lesson_from_row, lesson_to_row, prepare_lesson
+from gear_xls.storage.schema import CATALOG_KEYS
+
+NOT_FOUND = "NOT_FOUND"
+VERSION_CONFLICT = "VERSION_CONFLICT"
+EPOCH_CHANGED = "EPOCH_CHANGED"
+VALIDATION = "VALIDATION"
+COLUMN_CHANGED = "COLUMN_CHANGED"
+SYSTEM_AUTHOR = "system"
+
+_LESSON_COLUMNS = LESSON_FIELDS + ("trial_dates", "rental_dates", "metadata", "version")
+_INSERT_LESSON = (
+    f"INSERT INTO lessons ({', '.join(_LESSON_COLUMNS)}) "
+    f"VALUES ({', '.join(':' + name for name in _LESSON_COLUMNS)})"
+)
+_UPDATE_LESSON = (
+    "UPDATE lessons SET "
+    + ", ".join(f"{name} = :{name}" for name in _LESSON_COLUMNS if name != "id")
+    + " WHERE id = :id"
+)
+
+
+@dataclass
+class WriteResult:
+    value: object = None
+    error: str | None = None
+    message: str | None = None
+    # After a refusal: the actual record (or column lessons) and its last change in the journal.
+    current: object = None
+    changed_by: str | None = None
+    changed_at: str | None = None
+    data_version: int | None = None
+
+    @property
+    def ok(self):
+        return self.error is None
+
+
+def _epoch(conn):
+    return int(get_meta(conn, "epoch"))
+
+
+def _data_version(conn):
+    return conn.execute("SELECT MAX(seq) FROM change_log").fetchone()[0] or 0
+
+
+def _json_or_none(value):
+    return None if value is None else json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _log(conn, author, action, entity, entity_id, *, lesson_type=None, before=None, after=None):
+    cursor = conn.execute(
+        "INSERT INTO change_log (changed_at, author, action, entity, entity_id, lesson_type, before_json, after_json)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (utc_now(), author, action, entity, entity_id, lesson_type, _json_or_none(before), _json_or_none(after)),
+    )
+    return cursor.lastrowid
+
+
+def _refusal(conn, error, *, lesson_id=None, message=None, current=None):
+    row = None
+    if lesson_id is not None:
+        row = conn.execute(
+            "SELECT author, changed_at FROM change_log WHERE entity = 'lesson' AND entity_id = ?"
+            " ORDER BY seq DESC LIMIT 1",
+            (lesson_id,),
+        ).fetchone()
+    return WriteResult(
+        error=error, message=message, current=current,
+        changed_by=row["author"] if row else None, changed_at=row["changed_at"] if row else None,
+        data_version=_data_version(conn),
+    )
+
+
+def _select_lessons(conn, where="", params=()):
+    return [lesson_from_row(row) for row in conn.execute(f"SELECT * FROM lessons {where} ORDER BY rowid", params)]
+
+
+def _get_lesson(conn, lesson_id):
+    row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+    return lesson_from_row(row) if row else None
+
+
+def _insert_lesson(conn, record, version=1):
+    conn.execute(_INSERT_LESSON, dict(lesson_to_row(record), version=version))
+
+
+def _without_version(record):
+    return {key: value for key, value in record.items() if key != "version"}
+
+
+def _is_version(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+# --- Reading -----------------------------------------------------------------
+
+def read_state(conn):
+    """Lessons, explicit columns, catalogs, epoch and data_version from one snapshot."""
+    with read_transaction(conn):
+        return {
+            "epoch": _epoch(conn),
+            "data_version": _data_version(conn),
+            "lessons": _select_lessons(conn),
+            "columns": [dict(row) for row in conn.execute(
+                "SELECT building, day, room FROM room_columns ORDER BY building, day, room")],
+            "catalog": _select_catalog(conn),
+        }
+
+
+def get_lesson(conn, lesson_id):
+    with read_transaction(conn):
+        return _get_lesson(conn, lesson_id)
+
+
+def changes_since(conn, since_seq):
+    """What changed after since_seq: current changed lessons, deleted ids, column/catalog flags."""
+    with read_transaction(conn):
+        entities = conn.execute(
+            "SELECT DISTINCT entity, entity_id FROM change_log WHERE seq > ?", (since_seq,)).fetchall()
+        lessons = _select_lessons(
+            conn, "WHERE id IN (SELECT entity_id FROM change_log WHERE entity = 'lesson' AND seq > ?)",
+            (since_seq,))
+        present = {record["id"] for record in lessons}
+        return {
+            "epoch": _epoch(conn),
+            "data_version": _data_version(conn),
+            "lessons": lessons,
+            "deleted_ids": sorted({row["entity_id"] for row in entities if row["entity"] == "lesson"} - present),
+            "columns_changed": any(row["entity"] == "column" for row in entities),
+            "catalog_changed": any(row["entity"] == "catalog" for row in entities),
+        }
+
+
+def _select_catalog(conn):
+    catalog = {key: [] for key in CATALOG_KEYS}
+    for row in conn.execute("SELECT catalog, value FROM catalog_items ORDER BY id"):
+        catalog[row["catalog"]].append(row["value"])
+    return catalog
+
+
+# --- Lessons -----------------------------------------------------------------
+
+def create_lesson(conn, lesson, *, author, epoch, today=None):
+    """New lesson with a server UUID and version 1."""
+    with write_transaction(conn):
+        if _epoch(conn) != epoch:
+            return _refusal(conn, EPOCH_CHANGED)
+        record, error = prepare_lesson(lesson)
+        if not error and lesson_rules.is_expired_trial(record, today or date.today()):
+            error = lesson_rules.TRIAL_EXPIRED_ERROR
+        if error:
+            return _refusal(conn, VALIDATION, message=error)
+        record["id"] = str(uuid.uuid4())
+        _insert_lesson(conn, record)
+        record["version"] = 1
+        seq = _log(conn, author, "create", "lesson", record["id"], lesson_type=record["lesson_type"], after=record)
+    return WriteResult(value=record, data_version=seq)
+
+
+def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, today=None):
+    """Merge changed fields into the current record and store it as version + 1."""
+    if not isinstance(changes, dict) or not _is_version(expected_version):
+        return WriteResult(error=VALIDATION, message="changes and expected_version required")
+    if "id" in changes or "version" in changes:
+        return WriteResult(error=VALIDATION, message="id and version cannot be changed")
+    with write_transaction(conn):
+        if _epoch(conn) != epoch:
+            return _refusal(conn, EPOCH_CHANGED)
+        current = _get_lesson(conn, lesson_id)
+        if current is None:
+            return _refusal(conn, NOT_FOUND, lesson_id=lesson_id)
+        if current["version"] != expected_version:
+            return _refusal(conn, VERSION_CONFLICT, lesson_id=lesson_id, current=current)
+        record, error = prepare_lesson(dict(_without_version(current), **changes))
+        if not error:
+            error = lesson_rules.type_change_error(current["lesson_type"], record["lesson_type"])
+        if not error and lesson_rules.is_expired_trial(record, today or date.today()):
+            error = lesson_rules.TRIAL_EXPIRED_ERROR
+        if error:
+            return _refusal(conn, VALIDATION, lesson_id=lesson_id, message=error, current=current)
+        record["id"] = lesson_id
+        if record == _without_version(current):
+            return WriteResult(value=current, data_version=_data_version(conn))
+        record["version"] = current["version"] + 1
+        conn.execute(_UPDATE_LESSON, dict(lesson_to_row(record), version=record["version"]))
+        seq = _log(conn, author, "update", "lesson", lesson_id, lesson_type=record["lesson_type"],
+                   before=current, after=record)
+    return WriteResult(value=record, data_version=seq)
+
+
+def delete_lesson(conn, lesson_id, *, expected_version, author, epoch):
+    if not _is_version(expected_version):
+        return WriteResult(error=VALIDATION, message="expected_version required")
+    with write_transaction(conn):
+        if _epoch(conn) != epoch:
+            return _refusal(conn, EPOCH_CHANGED)
+        current = _get_lesson(conn, lesson_id)
+        if current is None:
+            return _refusal(conn, NOT_FOUND, lesson_id=lesson_id)
+        if current["version"] != expected_version:
+            return _refusal(conn, VERSION_CONFLICT, lesson_id=lesson_id, current=current)
+        conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
+        seq = _log(conn, author, "delete", "lesson", lesson_id, lesson_type=current["lesson_type"], before=current)
+    return WriteResult(value=current, data_version=seq)
+
+
+def prune_expired_trials(conn, *, today=None, author=SYSTEM_AUTHOR):
+    """Delete every trial whose dates have all passed; value = removed ids."""
+    today = today or date.today()
+    with write_transaction(conn):
+        expired = [record for record in _select_lessons(conn, "WHERE lesson_type = 'trial'")
+                   if lesson_rules.is_expired_trial(record, today)]
+        for record in expired:
+            conn.execute("DELETE FROM lessons WHERE id = ?", (record["id"],))
+            _log(conn, author, "delete", "lesson", record["id"], lesson_type="trial", before=record)
+        set_meta(conn, "last_trial_cleanup_at", utc_now())
+        return WriteResult(value=[record["id"] for record in expired], data_version=_data_version(conn))
+
+
+# --- Columns -----------------------------------------------------------------
+
+def _normalize_column(building, day, room):
+    building = str(building or "").strip()
+    day = str(day or "").strip()
+    room = normalize_room_name(room, building)
+    if not building or not day or not room:
+        return None, "building, day, room required"
+    if day not in WEB_EDITOR_DAY_SET:
+        return None, "Invalid day"
+    return {"building": building, "day": day, "room": room}, None
+
+
+def _column_id(column):
+    return f"{column['building']}|{column['day']}|{column['room']}"
+
+
+def add_column(conn, building, day, room, *, author, epoch):
+    """Store an explicit (possibly empty) column; value = {column, added}."""
+    column, error = _normalize_column(building, day, room)
+    if error:
+        return WriteResult(error=VALIDATION, message=error)
+    with write_transaction(conn):
+        if _epoch(conn) != epoch:
+            return _refusal(conn, EPOCH_CHANGED)
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO room_columns (building, day, room) VALUES (:building, :day, :room)", column)
+        if cursor.rowcount == 0:
+            return WriteResult(value={"column": column, "added": False}, data_version=_data_version(conn))
+        seq = _log(conn, author, "create", "column", _column_id(column), after=column)
+    return WriteResult(value={"column": column, "added": True}, data_version=seq)
+
+
+def delete_column(conn, building, day, room, *, expected_lessons, author, epoch):
+    """Delete the explicit column and exactly the lessons the caller saw in it.
+
+    expected_lessons: [{id, version}] of every lesson in the column. Any other
+    composition gives COLUMN_CHANGED with the current lessons; nothing is deleted.
+    """
+    column, error = _normalize_column(building, day, room)
+    try:
+        expected = {(item["id"], item["version"]) for item in expected_lessons}
+    except (TypeError, KeyError):
+        error = error or "expected_lessons must list {id, version}"
+    if error:
+        return WriteResult(error=VALIDATION, message=error)
+    with write_transaction(conn):
+        if _epoch(conn) != epoch:
+            return _refusal(conn, EPOCH_CHANGED)
+        lessons = _select_lessons(conn, "WHERE building = :building AND day = :day AND room = :room", column)
+        if {(record["id"], record["version"]) for record in lessons} != expected:
+            return _refusal(conn, COLUMN_CHANGED, current=lessons)
+        explicit = conn.execute(
+            "DELETE FROM room_columns WHERE building = :building AND day = :day AND room = :room", column).rowcount
+        if not explicit and not lessons:
+            return _refusal(conn, NOT_FOUND)
+        for record in lessons:
+            conn.execute("DELETE FROM lessons WHERE id = ?", (record["id"],))
+            _log(conn, author, "delete", "lesson", record["id"], lesson_type=record["lesson_type"], before=record)
+        if explicit:
+            _log(conn, author, "delete", "column", _column_id(column), before=column)
+        return WriteResult(value={"column": column, "deleted_ids": [record["id"] for record in lessons]},
+                           data_version=_data_version(conn))
+
+
+# --- Catalogs ----------------------------------------------------------------
+
+def add_catalog_item(conn, catalog, value, *, author):
+    """Add a catalog value unless it exists ignoring case; value = {added}."""
+    if catalog not in CATALOG_KEYS:
+        return WriteResult(error=VALIDATION, message=f"Unknown catalog: {catalog}")
+    value = value.strip() if isinstance(value, str) else ""
+    if not value or "\n" in value or "\r" in value:
+        return WriteResult(error=VALIDATION, message="value must be a non-empty single line")
+    with write_transaction(conn):
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO catalog_items (catalog, value, value_key) VALUES (?, ?, ?)",
+            (catalog, value, value.casefold()))
+        if cursor.rowcount == 0:
+            return WriteResult(value={"added": False}, data_version=_data_version(conn))
+        seq = _log(conn, author, "create", "catalog", f"{catalog}:{value.casefold()}",
+                   after={"catalog": catalog, "value": value})
+    return WriteResult(value={"added": True}, data_version=seq)
+
+
+# --- Initial fill ------------------------------------------------------------
+
+def load_initial_dataset(conn, lessons, columns, catalog, *, migration_info):
+    """Fill a new, empty database (migration): ids are kept, version 1, no journal rows."""
+    with write_transaction(conn):
+        for table in ("lessons", "room_columns", "catalog_items", "change_log"):
+            if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                raise StorageError(f"База не пуста: таблица {table}")
+        for record in lessons:
+            _insert_lesson(conn, record)
+        conn.executemany(
+            "INSERT INTO room_columns (building, day, room) VALUES (:building, :day, :room)", columns)
+        conn.executemany(
+            "INSERT INTO catalog_items (catalog, value, value_key) VALUES (?, ?, ?)",
+            [(key, value, value.casefold()) for key in CATALOG_KEYS for value in catalog.get(key, [])])
+        set_meta(conn, "migration", migration_info)

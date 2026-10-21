@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import re
 import sys
 import tempfile
 import threading
@@ -9,7 +8,6 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
-from html import unescape
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(THIS_DIR)
@@ -20,8 +18,21 @@ from gear_xls.runtime_paths import (
     get_individual_lessons_path,
     get_schedule_html_path,
 )
-from gear_xls.day_constants import DAY_TO_WEEKDAY, TRIAL_ONLY_DAYS, WEB_EDITOR_DAY_SET
-from gear_xls.lesson_type_utils import is_legacy_rental_subject, validate_rental_dates
+from gear_xls.day_constants import TRIAL_ONLY_DAYS, WEB_EDITOR_DAY_SET
+from gear_xls.html_block_parser import ACTIVITY_BLOCK_PATTERN, parse_activity_block
+from gear_xls.lesson_rules import (
+    MANAGED_TYPES,
+    ROLE_ALLOWED_TYPES,
+    TRIAL_EXPIRED_ERROR,
+    is_expired_trial,
+    normalize_rental_dates,
+    normalize_text_fields,
+    normalize_trial_dates,
+    optional_text_error,
+    required_field_error,
+    sunday_error,
+    time_range_error,
+)
 from gear_xls.snapshot_guard import schedule_html_revision, write_guard_error
 
 try:
@@ -55,27 +66,12 @@ INDIVIDUAL_LESSONS_PATH = get_individual_lessons_path()
 INDIVIDUAL_LOCK_PATH = INDIVIDUAL_LESSONS_PATH + ".lock"
 SCHEDULE_HTML_PATH = get_schedule_html_path()
 VALID_DAYS = WEB_EDITOR_DAY_SET
-_DAY_TO_WEEKDAY = DAY_TO_WEEKDAY
-_ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ind_mutex = threading.Lock()
 logger = logging.getLogger(__name__)
-_HTML_BLOCK_PATTERN = re.compile(
-    r"<div(?P<attrs>[^>]*class=['\"][^'\"]*activity-block[^'\"]*['\"][^>]*)>(?P<body>.*?)</div>",
-    re.I | re.S,
-)
 
 
 def _empty_state():
     return {"last_modified": None, "blocks": []}
-
-
-def _normalize_block(block):
-    normalized = {}
-    for key, value in (block or {}).items():
-        normalized[key] = value.strip() if isinstance(value, str) else value
-    if normalized.get("lesson_type") == "rental" and not normalized.get("subject"):
-        normalized["subject"] = "Vermietung"
-    return normalized
 
 
 def _acquire_file_lock(fp):
@@ -179,91 +175,11 @@ def _pristine_individual_state(state):
     return state.get("last_modified") is None and not state.get("blocks")
 
 
-def _to_int_or_none(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def _parse_embedded_individual_block(attrs_text, body):
-    attrs = {
-        key: unescape(value)
-        for key, value in re.findall(r"data-([\w-]+)=['\"]([^'\"]*)['\"]", attrs_text)
-    }
-    lesson_type = (attrs.get("lesson-type") or "").strip()
-    style_match = re.search(r"style=['\"]([^'\"]*)['\"]", attrs_text, re.I)
-    color_match = (
-        re.search(r"background-color\s*:\s*([^;]+)", style_match.group(1), re.I)
-        if style_match
-        else None
-    )
-    lines = [
-        unescape(line)
-        for line in (
-            re.sub(r"<[^>]+>", "", raw_line).strip()
-            for raw_line in re.split(r"<br\s*/?>", body, flags=re.I)
-        )
-    ]
-    time_match = None
-    time_index = -1
-    block = None
-    error = None
-
-    if lesson_type not in ("individual", "nachhilfe", "trial", "rental"):
+    block = parse_activity_block(attrs_text, body)
+    if block is None or block["lesson_type"] not in MANAGED_TYPES:
         return None
-
-    for index in range(len(lines) - 1, -1, -1):
-        time_match = re.fullmatch(
-            r"(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})", lines[index]
-        )
-        if time_match:
-            time_index = index
-            break
-
-    if time_index < 1:
-        return None
-
-    block = {
-        "id": attrs.get("block-id") or str(uuid.uuid4()),
-        "day": (attrs.get("day") or "").strip(),
-        "building": (attrs.get("building") or "").strip(),
-        "room": lines[time_index - 1].strip(),
-        "start_time": time_match.group(1),
-        "end_time": time_match.group(2),
-        "subject": lines[0] if lines else "",
-        "teacher": lines[1] if len(lines) > 1 else "",
-        "students": lines[2] if len(lines) > 2 else "",
-        "lesson_type": lesson_type,
-    }
-
-    if lesson_type == "trial":
-        raw_trial_dates = attrs.get("trial-dates")
-        if raw_trial_dates:
-            try:
-                parsed_trial_dates = json.loads(raw_trial_dates)
-                if isinstance(parsed_trial_dates, list):
-                    block["trial_dates"] = [str(item) for item in parsed_trial_dates if item is not None]
-                else:
-                    block["trial_dates"] = []
-                    logger.warning("Skip invalid embedded trial-dates payload: %r", raw_trial_dates)
-            except Exception as exc:
-                block["trial_dates"] = []
-                logger.warning("Failed to parse embedded trial-dates JSON: %s", exc)
-
-    if color_match:
-        block["color"] = color_match.group(1).strip()
-
-    if lesson_type == "rental":
-        try:
-            block["rental_dates"] = json.loads(attrs.get("rental-dates") or "[]")
-        except ValueError:
-            return None
-
-    if attrs.get("start-row") is not None:
-        block["start_row"] = _to_int_or_none(attrs.get("start-row"))
-    if attrs.get("row-span") is not None:
-        block["row_span"] = _to_int_or_none(attrs.get("row-span"))
+    block["id"] = block["id"] or str(uuid.uuid4())
 
     error = _validate_block(block, "admin")
     if error:
@@ -285,7 +201,7 @@ def _load_embedded_individual_blocks():
         return []
 
     blocks = []
-    for match in _HTML_BLOCK_PATTERN.finditer(html):
+    for match in ACTIVITY_BLOCK_PATTERN.finditer(html):
         block = _parse_embedded_individual_block(
             match.group("attrs"), match.group("body")
         )
@@ -317,11 +233,8 @@ def _bootstrap_individual_from_html_if_needed(state):
     return state
 
 
-_ROLE_ALLOWED_TYPES = {
-    "admin":     {"individual", "nachhilfe", "trial", "rental"},
-    "editor":    {"individual", "nachhilfe", "trial"},
-    "organizer": {"rental"},
-}
+# The JSON layer manages only non-group records; group goes through publish_base.
+_ROLE_ALLOWED_TYPES = {role: types & MANAGED_TYPES for role, types in ROLE_ALLOWED_TYPES.items()}
 
 
 class EditorWriteRejected(Exception):
@@ -358,50 +271,8 @@ def _today_local_date() -> date:
     return datetime.now().date()
 
 
-def _parse_iso_date_or_none(value):
-    if not isinstance(value, str) or not _ISO_DATE_PATTERN.fullmatch(value):
-        return None
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
-    except ValueError:
-        return None
-
-
-def _eligible_trial_dates_for_cleanup(block):
-    if not isinstance(block, dict):
-        return None
-    if block.get("lesson_type") != "trial":
-        return None
-    if is_legacy_rental_subject(block.get("subject")):
-        return None
-
-    trial_dates = block.get("trial_dates")
-    if not isinstance(trial_dates, list) or not trial_dates:
-        return None
-
-    day = str(block.get("day", "")).strip()
-    expected_weekday = _DAY_TO_WEEKDAY.get(day)
-    if expected_weekday is None:
-        return None
-
-    parsed_dates = []
-    for value in trial_dates:
-        parsed = _parse_iso_date_or_none(value)
-        if parsed is None:
-            return None
-        if parsed.weekday() != expected_weekday:
-            return None
-        parsed_dates.append(parsed)
-
-    return parsed_dates
-
-
 def _is_expired_trial_block(block, today=None):
-    parsed_dates = _eligible_trial_dates_for_cleanup(block)
-    if not parsed_dates:
-        return False
-    today = today or _today_local_date()
-    return max(parsed_dates) < today
+    return is_expired_trial(block, today or _today_local_date())
 
 
 def _prune_expired_trial_blocks(state, today=None):
@@ -427,7 +298,7 @@ def _prune_expired_trial_blocks(state, today=None):
 
 def _validate_trial_not_expired_for_write(block, today=None):
     if _is_expired_trial_block(block, today=today):
-        return "trial_dates must include today or a future date"
+        return TRIAL_EXPIRED_ERROR
     return None
 
 
@@ -448,54 +319,28 @@ def _finish_mutation(value, error, state, cleanup, should_write):
 
 
 def _validate_block(block, role):
-    for field in ("day", "start_time", "end_time", "lesson_type", "subject", "room", "building"):
-        if not isinstance(block.get(field), str) or not block[field].strip():
-            return f"{field} required"
+    error = required_field_error(block)
+    if error:
+        return error
     if block["day"] not in VALID_DAYS:
         return "Invalid day"
     allowed = _ROLE_ALLOWED_TYPES.get(role)
     if block.get("lesson_type") not in (allowed or set()):
         return "Forbidden lesson_type"
-    if block["day"] in TRIAL_ONLY_DAYS and block.get("lesson_type") not in ("trial", "rental"):
-        return "Sunday is allowed only for trial lessons"
+    error = sunday_error(block["day"], block.get("lesson_type"))
+    if error:
+        return error
     if block.get("lesson_type") == "rental":
-        for field in ("teacher", "students"):
-            if field in block and not isinstance(block[field], str):
-                return f"{field} must be a string"
-        for field in ("start_time", "end_time"):
-            if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", block[field]):
-                return f"{field} invalid"
-        if block["end_time"] <= block["start_time"]:
-            return "end_time must be after start_time"
-        dates = block.get("rental_dates", [])
-        error = validate_rental_dates(block["day"], dates)
+        error = (optional_text_error(block) or time_range_error(block["start_time"], block["end_time"])
+                 or normalize_rental_dates(block))
         if error:
             return error
-        block["rental_dates"] = sorted(set(dates))
     else:
         block.pop("rental_dates", None)
     if block.get("lesson_type") == "trial":
-        dates = block.get("trial_dates", [])
-        if not isinstance(dates, list):
-            return "trial_dates must be a list"
-        expected_weekday = _DAY_TO_WEEKDAY[block["day"]]
-        normalized_dates = []
-        seen_dates = set()
-        for d in dates:
-            if not isinstance(d, str) or not _ISO_DATE_PATTERN.fullmatch(d):
-                return "trial_dates entries must be YYYY-MM-DD strings"
-            try:
-                parsed_date = datetime.strptime(d, "%Y-%m-%d")
-            except ValueError:
-                return f"trial_dates contains invalid date: {d}"
-            if parsed_date.weekday() != expected_weekday:
-                return f"trial_dates contains date {d} not matching block day {block['day']}"
-            if d not in seen_dates:
-                seen_dates.add(d)
-                normalized_dates.append(d)
-        if not normalized_dates:
-            return "trial_dates must contain at least one date"
-        block["trial_dates"] = sorted(normalized_dates)
+        error = normalize_trial_dates(block)
+        if error:
+            return error
     else:
         # Strip trial_dates from non-trial blocks to avoid stale data
         block.pop("trial_dates", None)
@@ -544,7 +389,7 @@ def add_block(block, role, guard=None):
             if error:
                 return _mutation_result(None, error, state, None)
             cleanup = _prune_expired_trial_blocks(state)
-            new_block = _normalize_block(block)
+            new_block = normalize_text_fields(block)
             error = _validate_block(new_block, role)
             if error:
                 return _finish_mutation(None, error, state, cleanup, cleanup["removed"] > 0)
@@ -570,7 +415,7 @@ def update_block(block_id, updates, role, guard=None):
                 if block.get("lesson_type") not in _ROLE_ALLOWED_TYPES.get(role, set()):
                     return _finish_mutation(None, "Forbidden lesson_type", state, cleanup, cleanup["removed"] > 0)
                 merged = dict(block)
-                merged.update(_normalize_block(updates))
+                merged.update(normalize_text_fields(updates))
                 merged["id"] = block_id
                 if block.get("lesson_type") == "rental" and merged.get("lesson_type") != "rental":
                     return _finish_mutation(None, "Rental lesson_type cannot be changed", state, cleanup, cleanup["removed"] > 0)
