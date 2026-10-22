@@ -147,18 +147,26 @@ def _changes(conn, since_seq):
         conn, "WHERE id IN (SELECT entity_id FROM change_log WHERE entity = 'lesson' AND seq > ?)",
         (since_seq,))
     present = {record["id"] for record in lessons}
+    deleted_columns = {}
+    for row in conn.execute(
+            "SELECT before_json, author, changed_at FROM change_log"
+            " WHERE entity = 'column' AND action = 'delete' AND seq > ? ORDER BY seq", (since_seq,)):
+        column = json.loads(row["before_json"])
+        deleted_columns[_column_id(column)] = {**column, "changed_by": row["author"], "changed_at": row["changed_at"]}
     return {
         "epoch": _epoch(conn),
         "data_version": _data_version(conn),
         "lessons": lessons,
         "deleted_ids": sorted({row["entity_id"] for row in entities if row["entity"] == "lesson"} - present),
+        "deleted_columns": list(deleted_columns.values()),
         "columns_changed": any(row["entity"] == "column" for row in entities),
         "catalog_changed": any(row["entity"] == "catalog" for row in entities),
     }
 
 
 def changes_since(conn, since_seq):
-    """What changed after since_seq: current changed lessons, deleted ids, column/catalog flags."""
+    """What changed after since_seq: current changed lessons, deleted ids and columns (with
+    who deleted them; a column may exist again later), column/catalog flags."""
     with read_transaction(conn):
         return _changes(conn, since_seq)
 
@@ -339,8 +347,9 @@ def delete_column(conn, building, day, room, *, expected_lessons, author, epoch,
         for record in lessons:
             conn.execute("DELETE FROM lessons WHERE id = ?", (record["id"],))
             _log(conn, author, "delete", "lesson", record["id"], lesson_type=record["lesson_type"], before=record)
-        if explicit:
-            _log(conn, author, "delete", "column", _column_id(column), before=column)
+        # Logged also for a column that only its lessons made: the feed tells the other
+        # pages which column was deleted.
+        _log(conn, author, "delete", "column", _column_id(column), before=column)
         return WriteResult(value={"column": column, "deleted_ids": [record["id"] for record in lessons]},
                            data_version=_data_version(conn))
 

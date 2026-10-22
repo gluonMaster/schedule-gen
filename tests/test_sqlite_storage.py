@@ -268,4 +268,15 @@ def test_columns_add_and_delete_with_expected_composition(conn):
     assert state["columns"] == [] and state["lessons"] == []
     assert [(r["action"], r["entity"]) for r in journal(conn)] == [
         ("create", "column"), ("create", "lesson"), ("delete", "lesson"), ("delete", "column")]
-    assert repository.changes_since(conn, 0)["columns_changed"]
+    changes = repository.changes_since(conn, 0)
+    assert changes["columns_changed"]
+    keys = ("building", "day", "room", "changed_by")
+    assert [{key: column[key] for key in keys} for column in changes["deleted_columns"]] == [
+        {"building": "Villa", "day": "Di", "room": "2.05", "changed_by": "admin1"}]
+
+    # A column that only its lessons made is reported as deleted too.
+    implicit = create(conn, day="Mi", room="1.07")
+    seq = repository.read_state(conn)["data_version"]
+    assert repository.delete_column(conn, "Villa", "Mi", "1.07", author="admin1", epoch=1,
+                                    expected_lessons=[{"id": implicit["id"], "version": 1}]).ok
+    assert [(c["day"], c["room"]) for c in repository.changes_since(conn, seq)["deleted_columns"]] == [("Mi", "1.07")]

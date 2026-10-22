@@ -113,6 +113,38 @@
     return index;
   }
 
+  // Removes the page column of a room: "removed", "busy" while a block still stands in it
+  // (a lesson in work waits for its gesture or dialog) or "absent". A day keeps its last
+  // column, as the server gives an empty day one.
+  function dropColumn(building, day, room) {
+    var container = findContainer(building);
+    var col = container ? findColumn(container, day, room) : -1;
+
+    if (col < 0 || typeof window.removeColumn !== "function") return "absent";
+    if (container.querySelectorAll(".schedule-grid thead th.day-" + day).length <= 1) return "absent";
+    if (container.querySelector('.activity-block[data-day="' + cssEscape(day) + '"][data-col-index="' + col + '"]')) {
+      return "busy";
+    }
+    window.removeColumn(building, day, col);
+    return "removed";
+  }
+
+  // Room columns the page shows now: [{building, day, room}].
+  function pageColumns() {
+    var columns = [];
+
+    document.querySelectorAll(".schedule-container[data-building]").forEach(function (container) {
+      container.querySelectorAll(".schedule-grid thead th[data-day]").forEach(function (header) {
+        columns.push({
+          building: container.getAttribute("data-building"),
+          day: header.getAttribute("data-day"),
+          room: (header.getAttribute("data-room") || "").trim(),
+        });
+      });
+    });
+    return columns;
+  }
+
   function formatDate(value) {
     var parts = String(value || "").split("-");
     return parts.length === 3 ? parts[2] + "." + parts[1] + "." + parts[0] : String(value || "");
@@ -211,6 +243,8 @@
     find: findLesson,
     fitsGrid: fitsGrid,
     ensureColumn: ensureColumn,
+    dropColumn: dropColumn,
+    pageColumns: pageColumns,
     findContainer: findContainer,
     rows: lessonRows,
   };

@@ -44,7 +44,7 @@ const context = vm.createContext({
 context.window = context;
 context.BuildingService = { findScheduleContainerForBuilding: b => document.querySelector(`.schedule-container[data-building="${b}"]`) };
 const load = file => vm.runInContext(fs.readFileSync(path.join(root, 'gear_xls', file), 'utf8'), context, { filename: file });
-['js_modules/column_helpers.js', 'js_modules/trial_ui.js', 'static/auth_ui.js'].forEach(load);
+['js_modules/column_helpers.js', 'js_modules/column_delete.js', 'js_modules/trial_ui.js', 'static/auth_ui.js'].forEach(load);
 listeners.DOMContentLoaded = []; // the navigation of auth_ui is not part of these checks
 ['static/individual_ui.js', 'static/lesson_render.js', 'static/schedule_store.js', 'static/lesson_gestures.js', 'static/lesson_edit.js'].forEach(load);
 
@@ -297,12 +297,47 @@ async function run() {
     assert.deepEqual(lastRequest().body, { epoch: 1, building: 'Villa', day: 'Mi', room: 'V2.09' });
     assert(villa.querySelector('.schedule-grid thead th.day-Mi[data-room="2.09"]'));
 
+    // --- Columns deleted by another user leave the page -----------------------------------
+    const header = (building, day, room) => document.querySelector(
+        `.schedule-container[data-building="${building}"] .schedule-grid thead th.day-${day}[data-room="${room}"]`);
+    const rooms = (building, day) => document.querySelectorAll(
+        `.schedule-container[data-building="${building}"] .schedule-grid thead th.day-${day}`).map(th => th.getAttribute('data-room'));
+    const listed = [{ building: 'Villa', day: 'Mo', room: '1.01' }, { building: 'Villa', day: 'Mo', room: '2.05' },
+        { building: 'Villa', day: 'Di', room: '1.01' }, { building: 'Villa', day: 'Mi', room: '2.05' }, { building: 'Kolibri', day: 'Mo', room: '0.3' }];
+    const deleted = (building, day, room) => ({ building, day, room, changed_by: 'admin_two', changed_at: '2026-10-22T10:00:00+00:00' });
+    // Lessons in new rooms bring their columns; one of them is open in a dialog.
+    answers.push(feed({ lessons: [record('k1', 'individual', { day: 'Di', room: '0.08' }), record('k2', 'individual', { day: 'Di', room: '1.03' })],
+        columns: listed.concat([{ building: 'Villa', day: 'Di', room: '0.08' }, { building: 'Villa', day: 'Di', room: '1.03' }]) }));
+    await store.pollNow(); await flush();
+    assert.deepEqual(rooms('Villa', 'Di'), ['0.08', '1.01', '1.03']);
+    const held = form('edit-form', {});
+    const holding = edit.openEditSession(held, 'k1');
+    // The other user deletes Mi 2.09 (empty) and Di 0.08 with k1; Mo 2.05 was deleted and
+    // added again; k2 moved away from Di 1.03; Kolibri Mo 0.3 is the last column of its day.
+    answers.push(feed({ deleted_ids: ['k1'], lessons: [record('k2', 'individual', { version: 2, day: 'Di', room: '1.01', start_time: '14:00', end_time: '15:00' })],
+        deleted_columns: [deleted('Villa', 'Mi', '2.09'), deleted('Villa', 'Di', '0.08'), deleted('Villa', 'Mo', '2.05'), deleted('Kolibri', 'Mo', '0.3')],
+        columns: listed }));
+    await store.pollNow(); await flush();
+    assert.equal(header('Villa', 'Mi', '2.09'), null, 'deleted empty column goes');
+    assert.match(notice(), /Колонка Villa Mi 2\.09 удалена: admin_two, 22\.10 \d\d:00/);
+    assert(header('Villa', 'Mo', '2.05'), 'a column listed again stays');
+    assert(header('Kolibri', 'Mo', '0.3'), 'a day keeps its last column');
+    assert(header('Villa', 'Di', '1.03'), 'a column emptied by a move stays');
+    assert(header('Villa', 'Di', '0.08') && render.find('k1'), 'waits for the open dialog');
+    holding.close();
+    held.remove();
+    assert.equal(render.find('k1'), null);
+    assert.equal(header('Villa', 'Di', '0.08'), null, 'goes when the dialog closes');
+    assert.deepEqual(rooms('Villa', 'Di'), ['1.01', '1.03']);
+    assert.equal(render.find('k2').getAttribute('data-col-index'), header('Villa', 'Di', '1.01').getAttribute('data-col'));
+
     // --- Another epoch: the open dialog closes after a warning, the data are read again --
     context.USER_ROLE = 'admin';
     const openForm = form('create-form', {});
     el('button', { id: 'cancel-create' }, openForm).addEventListener('click', () => openForm.remove());
     answers.push({ status: 409, data: { ok: false, code: 'EPOCH_CHANGED', error: 'x' } });
-    answers.push({ data: { ok: true, ...snapshot, epoch: 2, data_version: 1, lessons: [record('e1', 'group')] } });
+    answers.push({ data: { ok: true, ...snapshot, epoch: 2, data_version: 1, lessons: [record('e1', 'group')],
+        columns: [{ building: 'Villa', day: 'Mo', room: '1.01' }, { building: 'Villa', day: 'Di', room: '1.03' }] } });
     gestures.resizeStarted(render.find('g1'));
     render.find('g1').setAttribute('data-row-span', '30');
     gestures.resizeEnded(render.find('g1'));
@@ -312,6 +347,10 @@ async function run() {
     assert.equal(lastRequest().url, '/api/schedule');
     assert.equal(store.getEpoch(), 2);
     assert.deepEqual(document.querySelectorAll('.activity-block').map(node => node.getAttribute('data-block-id')), ['e1']);
+    // The schedule read anew keeps only its own columns.
+    assert.deepEqual(rooms('Villa', 'Mo'), ['1.01']);
+    assert.deepEqual(rooms('Villa', 'Di'), ['1.03']);
+    assert.deepEqual(rooms('Villa', 'Mi'), ['2.05'], 'a day keeps its last column');
 
     assert.deepEqual(alerts, []);
     assert.equal(answers.length, 0);

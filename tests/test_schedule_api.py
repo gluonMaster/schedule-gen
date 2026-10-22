@@ -184,9 +184,15 @@ def test_column_is_deleted_only_with_the_lessons_seen_in_it(schedule_api):
     assert removed.status_code == 200 and set(removed.json["deleted_ids"]) == {seen[0]["id"], later["id"]}
     state = api.state()
     assert state["lessons"] == [] and state["columns"] == []
-    changes = feed(admin_one, since)
+    changes = feed(api.client("editor_one", "editor"), since)
     assert set(changes["deleted_ids"]) == {seen[0]["id"], later["id"]}
     assert {"building": "Villa", "day": "Di", "room": "2.05"} not in changes["columns"]
+    # Other pages learn which column went and who deleted it.
+    [deleted] = changes["deleted_columns"]
+    assert {key: deleted[key] for key in ("building", "day", "room", "changed_by")} == {
+        "building": "Villa", "day": "Di", "room": "2.05", "changed_by": "admin_one"}
+    assert deleted["changed_at"]
+    assert feed(admin_one, changes["data_version"])["deleted_columns"] == []
 
 
 @pytest.mark.parametrize("role,kinds,status", [

@@ -516,6 +516,22 @@
       });
   }
 
+  // Columns another user deleted left this page: who deleted them and when.
+  function noticeRemovedColumns(event) {
+    var columns = event.detail ? event.detail.columns : [];
+
+    if (!columns.length) return;
+    notice(
+      columns
+        .map(function (column) {
+          return "Колонка " + column.building + " " + column.day + " " + column.room + " удалена: " + byWhom(column) + ".";
+        })
+        .join("\n"),
+      "info",
+      8000
+    );
+  }
+
   // --- A schedule replaced as a whole ------------------------------------------------------
 
   function closeOpenDialogs() {
@@ -539,6 +555,7 @@
       renderEditorLine(store().getPresence());
     });
     document.addEventListener("schedgen:before-reload", closeOpenDialogs);
+    document.addEventListener("schedgen:columns-removed", noticeRemovedColumns);
     document.addEventListener("click", onDeleteClick, true);
   }
 

@@ -155,15 +155,16 @@ def get_changes():
         feed = repository.read_feed(conn, since)
     payload = {
         "ok": True, "epoch": feed["epoch"], "data_version": feed["data_version"], "reload_required": False,
-        "lessons": [], "deleted_ids": [], "columns": None, "catalog": None, "conflicts": None,
-        "presence": presence.active(),
+        "lessons": [], "deleted_ids": [], "deleted_columns": [], "columns": None, "catalog": None,
+        "conflicts": None, "presence": presence.active(),
     }
     if feed["epoch"] != epoch or since > feed["data_version"]:
         payload["reload_required"] = True
         return jsonify(payload)
     state = feed["state"]
     if state is not None:
-        payload.update(lessons=feed["lessons"], deleted_ids=feed["deleted_ids"])
+        payload.update(lessons=feed["lessons"], deleted_ids=feed["deleted_ids"],
+                       deleted_columns=feed["deleted_columns"])
         # Lesson rooms are columns too, so a lesson change can change the columns.
         if feed["lessons"] or feed["deleted_ids"] or feed["columns_changed"]:
             payload["columns"] = room_columns(state["lessons"], state["columns"])

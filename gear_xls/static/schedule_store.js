@@ -31,6 +31,8 @@
   var deferred = {};
   // Lessons this page saw deleted; an older feed answer must not draw them again.
   var removed = {};
+  // Columns deleted by other users that still hold a lesson in work on this page.
+  var pendingColumns = [];
 
   function renderer() {
     return window.SchedGenLessonRender;
@@ -126,6 +128,38 @@
     return document.querySelectorAll(".schedule-grid thead th").length !== before;
   }
 
+  function columnKey(column) {
+    return column.building + "|" + column.day + "|" + column.room;
+  }
+
+  function listedColumns() {
+    var listed = {};
+
+    state.columns.forEach(function (column) {
+      listed[columnKey(column)] = true;
+    });
+    return listed;
+  }
+
+  // Columns deleted on the server leave the page unless the server lists them again (a
+  // lesson or a user added the room since). Only deleted columns go: a column emptied by a
+  // move stays until the page is reloaded, so the lesson can be moved back.
+  function removeDeletedColumns(deletedColumns) {
+    var listed = listedColumns();
+    var gone = [];
+
+    pendingColumns = pendingColumns.concat(deletedColumns || []).filter(function (column) {
+      var outcome;
+
+      if (listed[columnKey(column)]) return false;
+      outcome = renderer().dropColumn(column.building, column.day, column.room);
+      if (outcome === "removed") gone.push(column);
+      return outcome === "busy";
+    });
+    if (gone.length) emit("schedgen:columns-removed", { columns: gone });
+    return gone.length > 0;
+  }
+
   function applyCatalog(catalog) {
     var target = window.spiskiData;
 
@@ -200,12 +234,18 @@
     holds = {};
     deferred = {};
     removed = {};
+    pendingColumns = [];
     ensureColumns(state.columns);
     lessons.forEach(function (lesson) {
       state.lessons[lesson.id] = lesson;
       if (!render.render(lesson)) {
         console.error("Lesson has no place on the page:", lesson);
       }
+    });
+    // A schedule read anew keeps only its own columns (on a first load they are the same).
+    var listed = listedColumns();
+    render.pageColumns().forEach(function (column) {
+      if (!listed[columnKey(column)]) render.dropColumn(column.building, column.day, column.room);
     });
     applyCatalog(snapshot.catalog);
     refreshLayout();
@@ -266,6 +306,7 @@
       }
       changed = putLesson(lesson) || changed;
     });
+    changed = removeDeletedColumns(feed.deleted_columns) || changed;
     if (feed.catalog) {
       applyCatalog(feed.catalog);
     }
@@ -344,6 +385,7 @@
     } else {
       putLesson(entry.lesson);
     }
+    removeDeletedColumns([]);
     refreshLayout();
   }
 
