@@ -184,9 +184,7 @@ function initQuickAddByClick(addBlockButton) {
         
         // Определяем здание, в котором находится ячейка
         var scheduleContainer = cell.closest('.schedule-container');
-        var clickedBuilding = BuildingService.determineBuildingForBlock(
-            scheduleContainer.querySelector('.activity-block')
-        ) || 'Villa';
+        var clickedBuilding = (scheduleContainer && scheduleContainer.getAttribute('data-building')) || 'Villa';
         
         // Если кликнуто по ячейке не в активном здании, меняем активное здание
         if (clickedBuilding !== activeBuilding) {

@@ -26,12 +26,16 @@ TIME_INTERVAL = 5
 GRID_START = 9 * 60
 GRID_END = 20 * 60
 # External scripts after the embedded modules; lesson_render and schedule_store draw the
-# lessons before the search and the room-report focus look at them.
+# lessons before the search and the room-report focus look at them. Editing:
+# individual_ui (dialog helpers), lesson_gestures (drag, resize), lesson_edit (saves).
 PAGE_SCRIPTS = (
     "static/auth_ui.js",
     "js_modules/trial_ui.js",
+    "static/individual_ui.js",
     "static/lesson_render.js",
     "static/schedule_store.js",
+    "static/lesson_gestures.js",
+    "static/lesson_edit.js",
     "static/schedule_search_ui.js",
     "static/rooms_schedule_focus.js",
 )

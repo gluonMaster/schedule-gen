@@ -82,14 +82,13 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
     
     # Список названий модулей для загрузки (обновленный порядок)
     # ВАЖНО: services должны загружаться первыми, так как используются другими модулями
+    # Перетаскивание ведёт static/lesson_gestures.js через GridSnapService и BlockDropService.
     base_module_names = [
         'services/building_service',      # НОВЫЙ СЕРВИС - загружается первым
-        'services/drag_drop_service',     # НОВЫЙ СЕРВИС для drag&drop функциональности
         'services/grid_snap_service',     # НОВЫЙ СЕРВИС для привязки к сетке
         'services/block_drop_service',    # НОВЫЙ СЕРВИС для обработки завершения перетаскивания
         'core',
         'position',
-        'drag_drop_refactored',           # Обновленный модуль drag_drop
         'column_helpers',  # Модуль для работы с колонками в разных зданиях
         'column_delete',   # Модуль удаления колонок и кнопок удаления
         'color_utils',     # Модуль для работы с цветами
@@ -107,13 +106,10 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
         'compact_rows',
         'cell_hover_hint',
         'block_content_sync',   # NEW: must be after column_helpers (extractRoomFromDayHeader, in base_module_names)
-        'block_positioning',    # calls syncBlockContent after positionNewBlock
-        'block_event_handlers',
         'quick_add_mode',
         'editing_update',
         'delete_blocks',
-        'delete_blocks_observer',
-        'block_resize',         # NEW: must be after block_content_sync, position.js, drag_drop_service
+        'block_resize',         # NEW: must be after block_content_sync and position.js
         'app_initialization'    # last: calls initBlockResize()
     ]
     
@@ -139,9 +135,7 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
             {js_spiski}
               // === НОВЫЕ СЕРВИСЫ ДЛЯ DRAG&DROP ФУНКЦИОНАЛЬНОСТИ ===
             {js_modules.get('services/building_service', '')}
-            
-            {js_modules.get('services/drag_drop_service', '')}
-            
+
             {js_modules.get('services/grid_snap_service', '')}
             
             {js_modules.get('services/block_drop_service', '')}
@@ -150,9 +144,7 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
             {js_modules.get('core', '')}
             
             {js_modules.get('position', '')}
-            
-            {js_modules.get('drag_drop_refactored', '')}
-            
+
             {js_modules.get('column_helpers', '')}
 
             {js_modules.get('column_delete', '')}
@@ -184,19 +176,13 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
             // Синхронизация текста блока после перемещения
             {js_modules.get('block_content_sync', '')}
 
-            {js_modules.get('block_positioning', '')}
-
-            {js_modules.get('block_event_handlers', '')}
-
             {js_modules.get('quick_add_mode', '')}
             
             // Подключение обновленного модуля редактирования с поддержкой зданий
             {js_modules.get('editing_update', '')}
             
-            // Подключение модулей для удаления блоков
+            // Режим удаления блоков
             {js_modules.get('delete_blocks', '')}
-            
-            {js_modules.get('delete_blocks_observer', '')}
 
             // Вертикальный ресайз блоков
             {js_modules.get('block_resize', '')}

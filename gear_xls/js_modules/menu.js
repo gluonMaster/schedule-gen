@@ -303,38 +303,15 @@ function _handleAddColumnSubmit(overlay, buildingSelect, daySelect, roomInput) {
         return;
     }
 
-    // Call addColumnIfMissing — returns existing index if column already exists.
-    var prevCount = -1;
-    var container = (typeof BuildingService !== 'undefined')
-        ? BuildingService.findScheduleContainerForBuilding(building)
-        : null;
-    if (container) {
-        var table = container.querySelector('.schedule-grid');
-        prevCount = table ? table.querySelectorAll('thead th.day-' + day).length : -1;
-    }
-
-    var colIndex = (typeof addColumnIfMissing === 'function')
-        ? addColumnIfMissing(day, room, building)
-        : -1;
-
-    var newCount = -1;
-    if (container) {
-        var table2 = container.querySelector('.schedule-grid');
-        newCount = table2 ? table2.querySelectorAll('thead th.day-' + day).length : -1;
-    }
-
-    var wasNew = (newCount > prevCount);
-
-    if (wasNew) {
-        if (typeof updateActivityPositions === 'function') {
-            updateActivityPositions();
-        }
-        _showNotification('Добавлена колонка ' + day + ' ' + room);
-    } else {
-        _showNotification('Колонка ' + day + ' ' + room + ' уже существует');
-    }
-
-    _closeAddColumnDialog(overlay);
+    // The column is saved on the server (visible to all, kept after reload) and shown by
+    // the answer; the dialog stays open when the server refuses.
+    if (!window.SchedGenLessonEdit) return;
+    var submitBtn = overlay.querySelector('#addColSubmit');
+    if (submitBtn) submitBtn.disabled = true;
+    window.SchedGenLessonEdit.addColumn(building, day, room).then(function(saved) {
+        if (submitBtn) submitBtn.disabled = false;
+        if (saved) _closeAddColumnDialog(overlay);
+    });
 }
 
 function _closeAddColumnDialog(overlay) {

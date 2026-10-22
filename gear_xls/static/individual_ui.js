@@ -2,11 +2,8 @@
   "use strict";
 
   // Create and edit dialog helpers of the lesson types with dates and roles: the type
-  // choice by role, the trial and rental date sections, the payloads and their checks.
-  // Not loaded by the page while editing is unavailable; editing saves through the
-  // database API and reuses these helpers.
-
-  var activeEditedBlock = null;
+  // choice by role, the trial and rental date sections, the lesson fields of a form and
+  // their checks. static/lesson_edit.js saves what they build through the store.
 
   function init() {
     if (!window.SchedGenAuthUI) {
@@ -294,13 +291,11 @@
 
     blockId = block.getAttribute("data-block-id") || "";
     form.setAttribute("autocomplete", "off");
-    form.__editedBlock = block;
     if (blockId) {
       form.setAttribute("data-block-id", blockId);
     } else {
       form.removeAttribute("data-block-id");
     }
-    activeEditedBlock = block;
     if (getBlockLessonType(block) === "rental" && window.TrialUI && !form.querySelector("#edit-rental-dates-section")) {
       var dates = JSON.parse(block.getAttribute("data-rental-dates") || "[]");
       var section = window.TrialUI.buildRentalDatesSection(dates);
@@ -309,21 +304,7 @@
     }
   }
 
-  function resolveEditedBlock(form) {
-    var blockId;
-
-    if (form && form.__editedBlock) {
-      return form.__editedBlock;
-    }
-    blockId = form ? form.getAttribute("data-block-id") : "";
-    if (blockId) {
-      return document.querySelector(
-        '.activity-block[data-block-id="' + cssEscape(blockId) + '"]'
-      );
-    }
-    return activeEditedBlock;
-  }
-
+  // The lesson of the create form; the server assigns the id and the version.
   function buildCreatePayload(form) {
     var building = getFieldValue(form, "#new-building");
     var day = getFieldValue(form, "#new-day");
@@ -334,10 +315,6 @@
     var timeRange = getFieldValue(form, "#new-time").trim();
     var color = getFieldValue(form, "#color-value").trim();
     var timeInfo = parseTimeRange(timeRange);
-    var colIndex =
-      typeof findMatchingColumnInBuilding === "function"
-        ? findMatchingColumnInBuilding(day, room, building)
-        : -1;
 
     if (!building || !day || !room || !subject || !timeInfo) {
       return null;
@@ -348,17 +325,14 @@
     var createPayload = {
       building: building,
       day: day,
-      room: room,
+      room: normalizeRoom(room, building),
       subject: subject,
       teacher: teacher,
       students: students,
       lesson_type: resolvedType,
       start_time: timeInfo.start_time,
       end_time: timeInfo.end_time,
-      start_row: timeInfo.start_row,
-      row_span: timeInfo.row_span,
       color: color || defaultColor(resolvedType),
-      col_index: colIndex >= 0 ? colIndex : undefined,
     };
     if (resolvedType === "trial" && window.TrialUI) {
       createPayload.trial_dates = collectCreateTrialDates(form);
@@ -390,7 +364,9 @@
     return window.TrialUI ? window.TrialUI.collectTrialDates(datesSectionEl || form) : [];
   }
 
-  function buildEditPayload(form, block) {
+  // The fields of the edit form for the lesson record it was opened with. The day and the
+  // type are not edited here, and the color is not sent: the dialog has no color field.
+  function buildEditPayload(form, lesson) {
     var building = getFieldValue(form, "#edit-building");
     var subject = getFieldValue(form, "#edit-subject");
     var teacher = getFieldValue(form, "#edit-teacher");
@@ -398,39 +374,26 @@
     var room = getFieldValue(form, "#edit-room").trim();
     var timeRange = getFieldValue(form, "#edit-time").trim();
     var timeInfo = parseTimeRange(timeRange);
-    var day = block.getAttribute("data-day") || "";
-    var colIndex =
-      typeof findMatchingColumnInBuilding === "function"
-        ? findMatchingColumnInBuilding(day, room, building)
-        : -1;
+    var lessonType = lesson.lesson_type;
 
-    if (!building || !day || !room || !subject || !timeInfo) {
+    if (!building || !room || !subject || !timeInfo) {
       return null;
     }
 
-    var currentType = getBlockLessonType(block);
-    var editResolvedType = currentType;
-
     var editPayload = {
       building: building,
-      day: day,
-      room: room,
+      room: normalizeRoom(room, building),
       subject: subject,
       teacher: teacher,
       students: students,
-      lesson_type: editResolvedType,
       start_time: timeInfo.start_time,
       end_time: timeInfo.end_time,
-      start_row: timeInfo.start_row,
-      row_span: timeInfo.row_span,
-      color: block.style.backgroundColor || defaultColor(editResolvedType),
-      col_index: colIndex >= 0 ? colIndex : undefined,
     };
-    if (editResolvedType === "trial" && window.TrialUI) {
+    if (lessonType === "trial" && window.TrialUI) {
       var editDatesSection = form ? form.querySelector("#edit-trial-dates-section") : null;
       editPayload.trial_dates = window.TrialUI.collectTrialDates(editDatesSection || form);
     }
-    if (editResolvedType === "rental" && window.TrialUI) {
+    if (lessonType === "rental" && window.TrialUI) {
       editPayload.rental_dates = window.TrialUI.collectRentalDates(form.querySelector("#edit-rental-dates-section"));
     }
     return editPayload;
@@ -460,8 +423,7 @@
     return null;
   }
 
-  function getEditValidationError(form) {
-    var editedBlock = resolveEditedBlock(form);
+  function getEditValidationError(form, lesson) {
     var error = validateBlockInputs(
       getFieldValue(form, "#edit-building"),
       "x",
@@ -473,14 +435,10 @@
     if (error) {
       return error;
     }
-    if (editedBlock && getBlockLessonType(editedBlock) === "rental") {
-      return window.TrialUI.validateRentalDates(form.querySelector("#edit-rental-dates-section"), editedBlock.getAttribute("data-day"));
+    if (lesson.lesson_type === "rental") {
+      return window.TrialUI.validateRentalDates(form.querySelector("#edit-rental-dates-section"), lesson.day);
     }
-    if (
-      editedBlock &&
-      getBlockLessonType(editedBlock) === "trial" &&
-      collectEditTrialDates(form).length === 0
-    ) {
+    if (lesson.lesson_type === "trial" && collectEditTrialDates(form).length === 0) {
       return "Для trial-занятия нужно указать хотя бы одну дату проведения.";
     }
     return null;
@@ -532,6 +490,11 @@
     };
   }
 
+  // "V2.05" in Villa is room "2.05", as the server stores it.
+  function normalizeRoom(room, building) {
+    return typeof window.normalizeRoomForBuilding === "function" ? window.normalizeRoomForBuilding(room, building) : room;
+  }
+
   function getFieldValue(root, selector) {
     var field = root.querySelector(selector);
     return field ? field.value || "" : "";
@@ -570,13 +533,6 @@
 
   function stripHtml(value) {
     return String(value || "").replace(/<[^>]+>/g, "").trim();
-  }
-
-  function cssEscape(value) {
-    if (window.CSS && typeof window.CSS.escape === "function") {
-      return window.CSS.escape(String(value || ""));
-    }
-    return String(value || "").replace(/["\\]/g, "\\$&");
   }
 
   if (document.readyState === "loading") {

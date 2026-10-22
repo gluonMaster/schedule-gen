@@ -23,6 +23,7 @@
     "#create-block-button",
     "#toggle-add-mode",
     "#delete-block-button",
+    "#menuItemAddColumn",
     ".col-add-btn",
     ".col-delete-btn",
   ];
@@ -49,19 +50,19 @@
     return block ? block.getAttribute("data-lesson-type") || "group" : "group";
   }
 
-  function canMutateBlock(role, block) {
-    var lessonType = getBlockLessonType(block);
+  // Lesson types each role may change, as lesson_rules.ROLE_ALLOWED_TYPES on the server.
+  var ROLE_TYPES = {
+    admin: ["group", "individual", "nachhilfe", "trial", "rental"],
+    editor: ["individual", "nachhilfe", "trial"],
+    organizer: ["rental"],
+  };
 
-    if (role === "admin") {
-      return ["group", "individual", "nachhilfe", "trial", "rental"].indexOf(lessonType) !== -1;
-    }
-    if (role === "editor") {
-      return ["individual", "nachhilfe", "trial"].indexOf(lessonType) !== -1;
-    }
-    if (role === "organizer") {
-      return lessonType === "rental";
-    }
-    return false;
+  function canMutateType(role, lessonType) {
+    return (ROLE_TYPES[role] || []).indexOf(lessonType) !== -1;
+  }
+
+  function canMutateBlock(role, block) {
+    return canMutateType(role, getBlockLessonType(block));
   }
 
   function stopEvent(event) {
@@ -595,6 +596,7 @@
     currentUser: currentUser,
     isEditableRole: isEditableRole,
     canMutateBlock: canMutateBlock,
+    canMutateType: canMutateType,
     getBlockLessonType: getBlockLessonType,
     isEditMode: function () {
       return isEditMode;

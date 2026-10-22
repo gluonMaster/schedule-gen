@@ -96,23 +96,9 @@ function initBlockEditing() {
     document.head.appendChild(style);
 }
 
-function refreshCompactRowsAfterBlockEdit() {
-    if (window.ScheduleCompactRows && typeof window.ScheduleCompactRows.refresh === 'function') {
-        window.ScheduleCompactRows.refresh();
-    } else if (typeof window.updateActivityPositions === 'function') {
-        window.updateActivityPositions();
-    }
-}
-
-function reapplyLessonTypeFilterAfterBlockEdit() {
-    if (typeof reapplyLessonTypeFilter === 'function') {
-        reapplyLessonTypeFilter();
-        return;
-    }
-    refreshCompactRowsAfterBlockEdit();
-}
-
-// Функция открытия диалога редактирования с поддержкой зданий
+// Функция открытия диалога редактирования с поддержкой зданий.
+// Сохранение идёт через SchedGenLessonEdit (static/lesson_edit.js): блок перерисовывается
+// по ответу сервера, диалог сам DOM расписания не меняет.
 function openEditDialog(block, origLeft, origTop, building) {
     if (
         typeof window.USER_ROLE !== 'undefined' &&
@@ -148,50 +134,35 @@ function openEditDialog(block, origLeft, origTop, building) {
         block.style.top = origTop;
     }
 
-    // Сохраняем текущие значения атрибутов для сравнения после редактирования
-    var currentDay = block.getAttribute('data-day');
-    var currentColIndex = block.getAttribute('data-col-index');
     var originalLessonType = (block.getAttribute('data-lesson-type') || '').trim();
-    var wasExistingGroupBlock = !block.getAttribute('data-block-id') && (!originalLessonType || originalLessonType === 'group');
-    
+    var lessonId = block.getAttribute('data-block-id') || '';
+    var record = window.SchedGenStore ? window.SchedGenStore.getLesson(lessonId) : null;
+
     // ИСПОЛЬЗУЕМ НОВЫЙ BuildingService вместо дублированной функции
-    var currentBuilding = building || block.getAttribute('data-building') || 
+    var currentBuilding = (record && record.building) || building || block.getAttribute('data-building') ||
                          BuildingService.determineBuildingForBlock(block);
-    
-    // Извлекаем текущие данные из блока
-    var blockContent = block.innerHTML;
+
+    // Поля берутся из записи хранилища; строки блока — запасной вариант
     var subject = '';
     var teacher = '';
     var students = '';
     var room = '';
     var timeRange = '';
 
-    // Парсим содержимое блока
-    var subjectElement = block.querySelector('strong');
-    if (subjectElement) {
-        subject = subjectElement.textContent || '';
+    if (record) {
+        subject = record.subject || '';
+        teacher = record.teacher || '';
+        students = record.students || '';
+        room = record.room || '';
+        timeRange = record.start_time + '-' + record.end_time;
+    } else {
+        var parts = window.readBlockContentLines(block);
+        subject = (parts[0] || '').trim();
+        if (parts.length > 1) teacher = parts[1].trim();
+        if (parts.length > 2) students = parts[2].trim();
+        if (parts.length > 3) room = parts[3].trim();
+        if (parts.length > 4) timeRange = parts[4].trim();
     }
-
-    // Разбиваем HTML по тегам <br>
-    var parts = window.readBlockContentLines(block);
-    // Удаляем теги из первого элемента (subject)
-    var cleanSubject = (parts[0] || '').trim();
-    subject = cleanSubject;
-    
-    // Получаем остальные значения
-    if (parts.length > 1) teacher = parts[1].trim();
-    if (parts.length > 2) students = parts[2].trim();
-    if (parts.length > 3) room = parts[3].trim();
-    if (parts.length > 4) timeRange = parts[4].trim();
-
-    console.log("Извлеченные данные:", {
-        subject: subject,
-        teacher: teacher,
-        students: students,
-        room: room,
-        timeRange: timeRange,
-        building: currentBuilding
-    });
     
     // ИСПОЛЬЗУЕМ BuildingService для получения списка зданий
     var availableBuildings = BuildingService.getAvailableBuildings();
@@ -228,7 +199,7 @@ function openEditDialog(block, origLeft, origTop, building) {
                 </label>
                 <label>
                     Время (HH:MM-HH:MM):
-                    <input type="text" id="edit-time" value="${timeRange}" pattern="[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}" 
+                    <input type="text" id="edit-time" value="${escapeEditField(timeRange)}" pattern="[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}"
                         placeholder="09:00-10:30" title="Формат: ЧЧ:ММ-ЧЧ:ММ">
                 </label>
                 <div class="button-row">
@@ -259,6 +230,12 @@ function openEditDialog(block, origLeft, origTop, building) {
         }, true);
     }
 
+    // Сессия правки держит запись: изменения ленты ждут закрытия диалога, сохранение
+    // идёт с версией, с которой диалог открыт.
+    var editSession = window.SchedGenLessonEdit && formElement
+        ? window.SchedGenLessonEdit.openEditSession(formElement, lessonId)
+        : null;
+
     // --- Секция дат и кнопка конвертации для trial-блоков ---
     var _editLessonType = block.getAttribute('data-lesson-type');
     if (_editLessonType === 'trial' && window.TrialUI) {
@@ -282,13 +259,9 @@ function openEditDialog(block, origLeft, origTop, building) {
         // Кнопка «Сделать регулярным» после button-row
         var _currentRole = typeof window.USER_ROLE !== 'undefined' ? window.USER_ROLE : '';
         var _allowedConvertRoles = ['admin', 'editor'];
-        if (_editButtonRow && _allowedConvertRoles.indexOf(_currentRole) !== -1) {
-            window.TrialUI.renderConvertButton(block, _currentRole, _editButtonRow.parentNode, function (updatedBlock) {
-                // Закрываем диалог и обновляем блок через refreshIndividualLayer
-                closeDialog();
-                if (typeof window.refreshIndividualLayer === 'function') {
-                    window.refreshIndividualLayer();
-                }
+        if (_editButtonRow && editSession && _allowedConvertRoles.indexOf(_currentRole) !== -1) {
+            window.TrialUI.renderConvertButton(block, _currentRole, _editButtonRow.parentNode, function () {
+                return editSession.convert(closeDialog);
             });
         }
     }
@@ -368,134 +341,29 @@ function openEditDialog(block, origLeft, origTop, building) {
         if (window.closeEditDialog === closeDialog) {
             window.closeEditDialog = null;
         }
+        if (editSession) {
+            editSession.close();
+        }
     }
     window.closeEditDialog = closeDialog;
 
-    // Обработчик отправки формы
+    // Обработчик отправки формы: проверка формата и сохранение через сервер
     if (formElement) {
         formElement.addEventListener('submit', function(e) {
-            console.log("Форма отправлена");
-            
-            // Важно! Предотвращаем действие по умолчанию
             e.preventDefault();
             e.stopPropagation();
-            
-            // Получаем значения из формы
-            var newBuilding = findInDialog('#edit-building').value;
-            var newSubject = findInDialog('#edit-subject').value;
-            var newTeacher = findInDialog('#edit-teacher').value;
-            var newStudents = findInDialog('#edit-students').value;
-            var newRoom = findInDialog('#edit-room').value;
+
             var newTime = findInDialog('#edit-time').value;
-            
-            console.log("Новые значения:", {
-                building: newBuilding,
-                subject: newSubject,
-                teacher: newTeacher,
-                students: newStudents,
-                room: newRoom,
-                time: newTime
-            });
-            
-            // Проверяем формат времени
-            var timeRegex = /^([0-9]{2}):([0-9]{2})-([0-9]{2}):([0-9]{2})$/;
-            var timeMatch = newTime.match(timeRegex);
-            
-            if (!timeMatch) {
+            if (!/^([0-9]{2}):([0-9]{2})-([0-9]{2}):([0-9]{2})$/.test(newTime)) {
                 alert('Пожалуйста, введите время в формате ЧЧ:ММ-ЧЧ:ММ');
                 return;
             }
-
-            // Закрываем диалог до обновления блока
-            closeDialog();
-
-            // Получаем необходимые данные для определения изменений
-            var day = block.getAttribute('data-day');
-            var oldBuilding = block.getAttribute('data-building') || BuildingService.determineBuildingForBlock(block);
-            var buildingChanged = (newBuilding !== oldBuilding);
-            var roomChanged = (newRoom.trim() !== room.trim());
-            var targetBuilding = buildingChanged ? newBuilding : oldBuilding;
-            var targetRoom = newRoom.trim();
-            
-            console.log("Анализ изменений:", {
-                day: day,
-                oldBuilding: oldBuilding,
-                targetBuilding: targetBuilding,
-                oldRoom: room,
-                targetRoom: targetRoom,
-                buildingChanged: buildingChanged,
-                roomChanged: roomChanged
-            });
-            
-            // Обновляем содержимое блока
-            block.innerHTML = `<strong>${newSubject}</strong><br>${newTeacher}<br>${newStudents}<br>${newRoom}<br>${newTime}`;
-
-            // Refresh lesson type and re-apply filter after subject may have changed
-            if (wasExistingGroupBlock) {
-                block.setAttribute('data-lesson-type', 'group');
+            if (!editSession) {
+                // Записи нет в данных страницы: её удалили, пока открывался диалог.
+                alert('Занятие не найдено в данных страницы. Закройте форму и обновите страницу.');
+                return;
             }
-            if (typeof updateBlockLessonType === 'function') {
-                updateBlockLessonType(block);
-            }
-            // Обновляем отображение блока, если изменилось время
-            if (newTime !== timeRange) {
-                console.log("Обновление позиции блока из-за изменения времени");
-                updateBlockPosition(block, newTime);
-            }
-            
-            // Если изменилось здание, сначала перемещаем блок в новое здание
-            if (buildingChanged) {
-                console.log("Перемещение блока в другое здание:", targetBuilding);
-                var moveSuccess = BuildingService.moveBlockToBuilding(block, targetBuilding);
-                if (!moveSuccess) {
-                    console.error("Не удалось переместить блок в здание:", targetBuilding);
-                    alert(`Ошибка: не удалось переместить блок в здание ${targetBuilding}`);
-                    return false;
-                }
-            } else {
-                // Обновляем атрибут здания, даже если здание не изменилось
-                block.setAttribute('data-building', targetBuilding);
-            }
-            
-            // Если изменился кабинет или здание, обрабатываем колонки
-            if (roomChanged || buildingChanged) {
-                if (targetRoom === '') {
-                    console.warn("Пустое название кабинета, пропускаем обработку колонок");
-                } else {
-                    console.log("Поиск/создание колонки для кабинета:", targetRoom, "в здании:", targetBuilding, "в день:", day);
-                    
-                    // Ищем существующую колонку в целевом здании
-                    var colIndex = findMatchingColumnInBuilding(day, targetRoom, targetBuilding);
-                    console.log("Результат поиска колонки:", colIndex);
-                    
-                    // Если колонка не найдена, создаем новую
-                    if (colIndex === -1) {
-                        console.log("Колонка не найдена, создаем новую");
-                        colIndex = addColumnIfMissing(day, targetRoom, targetBuilding);
-                        console.log("Результат создания колонки:", colIndex);
-                        
-                        if (colIndex === -1) {
-                            console.error("Не удалось создать колонку для кабинета:", targetRoom);
-                            alert(`Ошибка: не удалось создать колонку для кабинета ${targetRoom}`);
-                            return false;
-                        }
-                    } else {
-                        console.log("Найдена существующая колонка с индексом:", colIndex);
-                    }
-                    
-                    // Устанавливаем индекс колонки для блока
-                    console.log("Установка индекса колонки:", colIndex, "для блока");
-                    block.setAttribute('data-col-index', colIndex);
-                    
-                    // Проверяем, что атрибут установился
-                    var setColIndex = block.getAttribute('data-col-index');
-                    console.log("Проверка установленного data-col-index:", setColIndex);
-                }
-            }
-            
-            reapplyLessonTypeFilterAfterBlockEdit();
-            
-            return false; // Дополнительное предотвращение отправки формы
+            editSession.submit(closeDialog);
         });
     }
 
@@ -524,21 +392,6 @@ function escapeEditField(value) {
         .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-// ФУНКЦИЯ УДАЛЕНА: moveBlockToBuilding теперь является методом BuildingService
-
-// ФУНКЦИЯ УДАЛЕНА: findScheduleContainerForBuilding теперь является методом BuildingService
-
 // Экспортируем функции
 window.openEditDialog = openEditDialog;
 window.initBlockEditing = initBlockEditing;
-
-// Обратная совместимость для старых функций (с предупреждениями)
-window.moveBlockToBuilding = function(block, newBuilding) {
-    console.warn('Deprecated: use BuildingService.moveBlockToBuilding() instead');
-    return BuildingService.moveBlockToBuilding(block, newBuilding);
-};
-
-window.findScheduleContainerForBuilding = function(buildingName) {
-    console.warn('Deprecated: use BuildingService.findScheduleContainerForBuilding() instead');
-    return BuildingService.findScheduleContainerForBuilding(buildingName);
-};

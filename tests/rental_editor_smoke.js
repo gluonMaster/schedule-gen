@@ -163,6 +163,7 @@ assert.equal(createForm.querySelector('#create-rental-dates-section').style.disp
 assert.equal(api.getCreateValidationError(createForm), null);
 const created = api.buildCreatePayload(createForm);
 assert.equal(created.lesson_type, 'rental'); assert.deepEqual([...created.rental_dates], []);
+assert(!('start_row' in created) && !('row_span' in created) && !('col_index' in created));
 assert.equal(created.teacher, ''); assert.equal(created.students, 'Org & Contact');
 createForm.remove();
 
@@ -176,18 +177,22 @@ const editFields = students => ({ 'edit-building': 'Villa', 'edit-room': '1.01',
 
 async function run() {
     // A dated rental opens with its dates; the explicit switch to weekly clears them only.
-    let block = context.SchedGenLessonRender.render(rentalRecord({ rental_dates: ['2026-10-05'] }));
+    // The edit fields never carry the type, the color or grid positions.
+    const dated = rentalRecord({ rental_dates: ['2026-10-05'] });
+    let block = context.SchedGenLessonRender.render(dated);
     assert.equal(context.SchedGenAuthUI.canMutateBlock('organizer', block), true);
     const editForm = form('edit-form', editFields('Org & Contact'));
     api.bindEditFormToBlock(block);
     const section = editForm.querySelector('#edit-rental-dates-section');
     assert.equal(section.querySelector('.rental-frequency').value, 'dates');
-    assert.equal(api.getEditValidationError(editForm), null);
-    let payload = api.buildEditPayload(editForm, block);
-    assert.equal(payload.lesson_type, 'rental'); assert.deepEqual([...payload.rental_dates], ['2026-10-05']);
+    assert.equal(api.getEditValidationError(editForm, dated), null);
+    let payload = api.buildEditPayload(editForm, dated);
+    assert.deepEqual([...payload.rental_dates], ['2026-10-05']);
+    assert.deepEqual(Object.keys(payload).sort(),
+        ['building', 'end_time', 'rental_dates', 'room', 'start_time', 'students', 'subject', 'teacher']);
     section.querySelector('.rental-frequency').value = 'weekly';
-    payload = api.buildEditPayload(editForm, block);
-    assert.deepEqual([...payload.rental_dates], []); assert.equal(payload.lesson_type, 'rental');
+    payload = api.buildEditPayload(editForm, dated);
+    assert.deepEqual([...payload.rental_dates], []);
     assert.equal(payload.teacher, ''); assert.equal(payload.students, 'Org & Contact');
     editForm.remove();
     assert.equal(context.SchedGenAuthUI.canMutateBlock('organizer', { getAttribute: () => 'group' }), false);

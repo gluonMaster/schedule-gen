@@ -324,15 +324,10 @@ window.addRoomToBuildingList = addRoomToBuildingList;
 // Fire-and-forget: does not block UI on network errors.
 function _persistSpiskiToServer(spiskiKey, value) {
     if (!spiskiKey || !value) return;
-    fetch('/api/spiski/add', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: spiskiKey, value: value })
-    }).then(function(r) {
-        if (!r.ok) console.warn('persistSpiskiToServer: server error', r.status);
-    }).catch(function(err) {
-        console.warn('persistSpiskiToServer: network error', err);
-    });
+    // Saved in the database catalogs; the other users get the item with the change feed.
+    if (window.SchedGenLessonEdit) {
+        window.SchedGenLessonEdit.addCatalogItem(spiskiKey, value);
+    }
 }
 
 window._persistSpiskiToServer = _persistSpiskiToServer;

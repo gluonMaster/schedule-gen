@@ -443,9 +443,12 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
     
     // Функция закрытия диалога
     function closeDialog() {
-        document.body.removeChild(dialogElement);
+        if (dialogElement.parentNode) {
+            dialogElement.parentNode.removeChild(dialogElement);
+        }
         document.body.style.overflow = '';
         window.editDialogOpen = false;
+        document.removeEventListener('keydown', handleEscape);
     }
     
     // Инициализация выбора цвета
@@ -499,20 +502,12 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
             e.stopPropagation();
             
             // Получаем значения из формы
-            var building = document.getElementById('new-building').value;
-            var day = document.getElementById('new-day').value;
-            var selectedColumnValue = document.getElementById('new-column').value;
-            var colIndex = parseInt(selectedColumnValue, 10);
-            var subject = document.getElementById('new-subject').value;
-            var teacher = document.getElementById('new-teacher').value;
-            var students = document.getElementById('new-students').value;
             var room = document.getElementById('new-room').value;
             var timeRange = document.getElementById('new-time').value;
             var backgroundColor = document.getElementById('color-value').value;
             var trimmedRoom = room.trim();
-            var isNewColumnSelected = selectedColumnValue === '__new__' || isNaN(colIndex);
-            
-            // Валидируем кабинет до любых изменений таблицы
+
+            // Валидируем кабинет до отправки
             if (!trimmedRoom) {
                 alert('Пожалуйста, введите название кабинета');
                 roomInput.focus();
@@ -542,75 +537,11 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
                 return;
             }
             
-            // Информируем, если кабинет уже есть в других днях, но отсутствует в выбранном
-            if (typeof findMatchingColumnInBuilding === 'function') {
-                var daysList = Array.isArray(window.daysOrder) ? window.daysOrder : [];
-                var roomExistsInSelectedDay = findMatchingColumnInBuilding(day, trimmedRoom, building) !== -1;
-                var roomExistsInOtherDays = false;
-                
-                if (!roomExistsInSelectedDay) {
-                    for (var dayIdx = 0; dayIdx < daysList.length; dayIdx++) {
-                        var otherDay = daysList[dayIdx];
-                        if (otherDay === day) {
-                            continue;
-                        }
-                        
-                        if (findMatchingColumnInBuilding(otherDay, trimmedRoom, building) !== -1) {
-                            roomExistsInOtherDays = true;
-                            break;
-                        }
-                    }
-                }
-                
-                if (roomExistsInOtherDays) {
-                    console.log(`Кабинет "${trimmedRoom}" уже существует в других днях, создаём столбец для ${day}`);
-                }
+            // Занятие сохраняется на сервере; блок и колонка его аудитории появятся
+            // по ответу. Диалог закрывается только после успешного сохранения.
+            if (window.SchedGenLessonEdit) {
+                window.SchedGenLessonEdit.submitCreate(formElement, closeDialog);
             }
-            
-            // Определяем итоговую колонку только после успешной валидации
-            var finalColIndex = colIndex;
-            if (isNewColumnSelected) {
-                if (typeof addColumnIfMissing !== 'function') {
-                    alert('Функция addColumnIfMissing не найдена');
-                    console.warn('Функция addColumnIfMissing не найдена');
-                    return;
-                }
-                
-                var forcedColIndex = addColumnIfMissing(day, trimmedRoom, building);
-                if (forcedColIndex === -1) {
-                    alert(`Не удалось создать или найти колонку для кабинета ${trimmedRoom}`);
-                    console.warn(`Не удалось создать или найти колонку для кабинета ${trimmedRoom}`);
-                    return;
-                }
-                
-                finalColIndex = forcedColIndex;
-                console.log(`Выбрана новая колонка: ${finalColIndex} для кабинета ${trimmedRoom}`);
-            } else if (typeof addColumnIfMissing === 'function') {
-                console.log(`Проверка необходимости создания колонки для кабинета ${trimmedRoom}`);
-                var newColIndex = addColumnIfMissing(day, trimmedRoom, building);
-                
-                if (newColIndex !== -1) {
-                    finalColIndex = newColIndex;
-                    console.log(`Используется колонка в позиции ${finalColIndex} для кабинета ${trimmedRoom}`);
-                } else {
-                    console.warn(`Не удалось создать или найти колонку для кабинета ${trimmedRoom}`);
-                }
-            } else {
-                console.warn('Функция addColumnIfMissing не найдена');
-            }
-            
-            // Показываем контрастный цвет текста в предпросмотре
-            if (typeof getContrastTextColor === 'function') {
-                var previewTextColor = getContrastTextColor(backgroundColor);
-                console.log(`Выбран цвет фона: ${backgroundColor}, контрастный цвет текста: ${previewTextColor}`);
-            }
-            
-            // Закрываем диалог
-            closeDialog();
-            
-            // Создаем новый блок с учетом здания
-            createNewBlock(building, day, finalColIndex, subject, teacher, students, trimmedRoom, timeRange, backgroundColor);
-            
             return false;
         });
     }
@@ -629,7 +560,6 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
     function handleEscape(e) {
         if (e.key === 'Escape') {
             closeDialog();
-            document.removeEventListener('keydown', handleEscape);
         }
     }
     document.addEventListener('keydown', handleEscape);
@@ -637,15 +567,14 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
 
 // Функция для получения времени по номеру строки
 function getTimeByRow(rowIndex) {
-    // Начальное время (обычно 9:00)
-    var startHour = 9;
-    var startMinute = 0;
-    
+    // Начало сетки страницы (обычно 9:00, раньше — если есть более ранние занятия)
+    var gridStartMinutes = typeof window.gridStart === 'number' ? window.gridStart : 9 * 60;
+
     // Длительность одного интервала
     var interval = window.timeInterval || 5; // минут
-    
+
     // Рассчитываем начальное время для заданной строки
-    var totalMinutes = (startHour * 60) + startMinute + (rowIndex * interval);
+    var totalMinutes = gridStartMinutes + (rowIndex * interval);
     var startTime = formatTime(Math.floor(totalMinutes / 60), totalMinutes % 60);
     
     // По умолчанию длительность занятия - 2 часа (или 24 интервала по 5 минут)

@@ -1,8 +1,8 @@
 // Module: block_resize.js
 // Vertical resize of .activity-block elements by dragging the bottom edge.
 // Depends on: block_content_sync.js (syncBlockContent),
-//             services/drag_drop_service.js (DragDropService.setPreventDrag, isDragging),
 //             position.js (updateActivityPositions),
+//             static/lesson_gestures.js (SchedGenGestures: drag state, saving the new end),
 //             global vars: gridCellHeight, borderWidth, gridStart, timeInterval.
 
 var isResizing     = false; // true while a resize drag is active
@@ -115,8 +115,8 @@ function handleResizeMouseMove(e) {
         return;
     }
 
-    // 2. If dragging (DragDropService is active), clear stale hover hint and do nothing
-    if (typeof DragDropService !== 'undefined' && DragDropService.isDragging()) {
+    // 2. If a block is being dragged, clear stale hover hint and do nothing
+    if (window.SchedGenGestures && window.SchedGenGestures.isDragging()) {
         document.querySelectorAll('.activity-block[data-resize-hover]').forEach(function(b) {
             b.removeAttribute('data-resize-hover');
         });
@@ -163,12 +163,11 @@ function handleResizeMouseDown(e) {
     pauseCompactRowsForResize();
 
     block.classList.add('resizing');
-
-    // Prevent DragDropService from starting a drag on this mousedown
-    if (typeof DragDropService !== 'undefined') {
-        DragDropService.setPreventDrag(true);
+    if (window.SchedGenGestures) {
+        window.SchedGenGestures.resizeStarted(block);
     }
 
+    // The drag handler (bubbling phase) never sees this mousedown
     e.stopPropagation();
     e.preventDefault();
 }
@@ -184,21 +183,22 @@ function handleResizeMouseUp(e) {
         resizingBlock.classList.remove('resizing');
         resizingBlock.removeAttribute('data-resize-hover');
 
-        // Only update text and conflicts if the block was actually resized
+        // Only update text if the block was actually resized
         if (spanChanged) {
             if (typeof syncBlockContent === 'function') {
                 syncBlockContent(resizingBlock);
             }
         }
     } finally {
-        // Re-enable drag
-        if (typeof DragDropService !== 'undefined') {
-            DragDropService.setPreventDrag(false);
-        }
+        var endedBlock = resizingBlock;
 
         isResizing = false;
         resizingBlock = null;
         resumeCompactRowsAfterResize(true);
+        // The new end is saved (or the block drawn again) after the resize state is reset.
+        if (window.SchedGenGestures) {
+            window.SchedGenGestures.resizeEnded(endedBlock);
+        }
     }
 }
 

@@ -83,17 +83,19 @@ class HTMLStructureGenerator:
     
     def generate_control_panel(self):
         """
-        Генерирует панель управления: меню (фильтр типов занятий) и кнопки дней.
-        
+        Генерирует панель управления: меню («Добавить колонку», фильтр типов занятий) и кнопки дней.
+
         Returns:
             list: Список строк HTML для панели управления
         """
         days_order = list(WEB_EDITOR_DAYS)
-        
+
         panel_parts = [
             '<div class="sticky-buttons">',
             '<button id="menuButton" onclick="toggleMenu()">&#9776; Меню</button>',
-            '<div id="menuDropdown"></div>',
+            '<div id="menuDropdown">',
+            '  <div class="menu-item" id="menuItemAddColumn" onclick="openAddColumnDialog()">Добавить колонку</div>',
+            '</div>',
         ]
         
         # Кнопки показа/скрытия дней

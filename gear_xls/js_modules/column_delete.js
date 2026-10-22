@@ -304,7 +304,10 @@ function _onDeleteColumnClick(th) {
     var confirmed = confirm('Удалить колонку ' + day + ' ' + room + '? Все блоки в этой колонке будут удалены.');
     if (!confirmed) return;
 
-    removeColumn(building, day, colIndex);
+    // The server deletes the column with its lessons; the page column goes after its answer.
+    if (window.SchedGenLessonEdit) {
+        window.SchedGenLessonEdit.deleteColumn(building, day, room);
+    }
 }
 
 window.removeColumn = removeColumn;

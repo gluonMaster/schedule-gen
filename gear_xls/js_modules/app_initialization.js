@@ -13,22 +13,11 @@ function initializeApplication() {
         return;
     }
 
-    // Инициализация новых сервисов
-    if (typeof DragDropService !== 'undefined') {
-        console.log('Initializing DragDropService...');
-    }
-    if (typeof GridSnapService !== 'undefined') {
-        console.log('GridSnapService loaded successfully');
-    }
-    if (typeof BlockDropService !== 'undefined') {
-        console.log('BlockDropService loaded successfully');
-    }
-    
-    initDragAndDrop();
+    // Перетаскивание, изменение размера и сохранение правок — static/lesson_gestures.js
+    // и static/lesson_edit.js; здесь только интерфейс страницы.
     initBlockEditing();
     initAddBlocks();  // Инициализация нового модуля
-    initDeleteBlocks(); // Инициализация модуля удаления блоков
-    initDeleteBlocksObserver(); // Инициализация наблюдателя за блоками
+    initDeleteBlocks(); // Режим удаления блоков
     initAdaptiveTextColor(); // Инициализация адаптивного цвета текста
 
     if (typeof initMenu === 'function') {
@@ -65,13 +54,6 @@ function initializeApplication() {
         console.log('Available buildings:', BuildingService.getAvailableBuildings());
     } else {
         console.error('BuildingService failed to load');
-    }
-    
-    // Проверяем инициализацию новых drag&drop сервисов
-    if (typeof DragDropService !== 'undefined') {
-        console.log('DragDropService initialized successfully');
-    } else {
-        console.warn('DragDropService not available, using legacy implementation');
     }
     
     if (typeof GridSnapService !== 'undefined') {

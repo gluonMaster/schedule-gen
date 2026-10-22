@@ -6,99 +6,13 @@ const vm = require('node:vm');
 const started = performance.now();
 const root = path.resolve(__dirname, '..');
 
-function parseCompound(text) {
-    return {
-        tag: (text.match(/^([\w-]+)/) || [])[1],
-        id: (text.match(/#([\w-]+)/) || [])[1],
-        classes: [...text.replace(/\[[^\]]*\]/g, '').matchAll(/\.([\w-]+)/g)].map(m => m[1]),
-        attrs: [...text.matchAll(/\[([\w-]+)(?:="((?:[^"\\]|\\.)*)")?\]/g)].map(m => [m[1], m[2] === undefined ? undefined : m[2].replace(/\\(.)/g, '$1')]),
-    };
-}
-function matchCompound(el, c) {
-    if (c.tag && el.tagName !== c.tag) return false;
-    if (c.id && el.getAttribute('id') !== c.id) return false;
-    if (c.classes.some(name => !el.classList.contains(name))) return false;
-    return c.attrs.every(([k, v]) => v === undefined ? el.getAttribute(k) !== null : el.getAttribute(k) === v);
-}
-class Element {
-    constructor(tag) {
-        this.tagName = tag; this.nodeType = 1; this.attrs = {}; this.children = []; this.parentNode = null;
-        this.html = ''; this.className = '';
-        this.style = { setProperty(k, v) { this[k] = v; } };
-        const self = this;
-        this.classList = {
-            contains: c => self.className.split(/\s+/).includes(c),
-            add: c => { if (!self.classList.contains(c)) self.className = (self.className + ' ' + c).trim(); },
-            remove: c => { self.className = self.className.split(/\s+/).filter(x => x && x !== c).join(' '); },
-            toggle: (c, on) => { (on === undefined ? !self.classList.contains(c) : on) ? self.classList.add(c) : self.classList.remove(c); },
-        };
-    }
-    get id() { return this.attrs.id; } set id(v) { this.attrs.id = v; }
-    get innerHTML() { return this.html; } set innerHTML(v) { this.html = String(v); this.children = []; }
-    get textContent() { return this.text !== undefined ? this.text : this.html.replace(/<[^>]*>/g, ''); }
-    set textContent(v) { this.text = String(v); }
-    setAttribute(k, v) { this.attrs[k] = String(v); }
-    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-    removeAttribute(k) { delete this.attrs[k]; }
-    appendChild(node) { if (node.parentNode) node.parentNode.removeChild(node); node.parentNode = this; this.children.push(node); return node; }
-    insertBefore(node, before) {
-        if (!before) return this.appendChild(node);
-        if (node.parentNode) node.parentNode.removeChild(node);
-        node.parentNode = this; this.children.splice(this.children.indexOf(before), 0, node); return node;
-    }
-    removeChild(node) { this.children.splice(this.children.indexOf(node), 1); node.parentNode = null; return node; }
-    matches(selector) {
-        return selector.split(',').some(sel => {
-            const parts = sel.trim().split(/\s+/).map(parseCompound);
-            if (!matchCompound(this, parts.at(-1))) return false;
-            let node = this.parentNode, i = parts.length - 2;
-            while (i >= 0 && node && node.nodeType === 1) { if (matchCompound(node, parts[i])) i--; node = node.parentNode; }
-            return i < 0;
-        });
-    }
-    descendants() { return this.children.flatMap(c => [c, ...c.descendants()]); }
-    querySelectorAll(selector) { return this.descendants().filter(c => c.matches(selector)); }
-    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-    closest(selector) { return this.matches(selector) ? this : this.parentNode && this.parentNode.closest ? this.parentNode.closest(selector) : null; }
-}
-function el(tag, attrs = {}, parent = null, html = '') {
-    const node = new Element(tag);
-    for (const [k, v] of Object.entries(attrs)) k === 'class' ? (node.className = v) : node.setAttribute(k, v);
-    if (html) node.innerHTML = html;
-    if (parent) parent.appendChild(node);
-    return node;
-}
+const { createDom } = require('./dom_shim');
 
-const listeners = {};
-const html = new Element('html');
-const head = el('head', {}, html);
-const body = el('body', {}, html);
-const document = {
-    documentElement: html, head, body, readyState: 'loading', hidden: false,
-    createElement: tag => new Element(tag),
-    addEventListener: (name, fn) => (listeners[name] ||= []).push(fn),
-    getElementById: id => html.querySelector('#' + id),
-    querySelector: s => html.querySelector(s),
-    querySelectorAll: s => html.querySelectorAll(s),
-};
+const { el, document, listeners, skeleton: buildSkeleton } = createDom();
+const body = document.body;
 const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const ROWS = 145;  // 09:00-21:00 in steps of 5 minutes
-// The skeleton the server generates: th[data-day][data-col][data-room] and td[data-row][data-col].
-function skeleton(building, rooms) {
-    const container = el('div', { class: 'schedule-container', 'data-building': building }, body);
-    const table = el('table', { class: 'schedule-grid' }, container);
-    const headRow = el('tr', {}, el('thead', {}, table));
-    el('th', { class: 'time-cell' }, headRow, 'Время');
-    for (const day of DAYS) (rooms[day] || ['']).forEach((room, col) =>
-        el('th', { class: 'day-' + day, 'data-day': day, 'data-col': col, 'data-room': room }, headRow, day + '<br>' + room));
-    const tbody = el('tbody', {}, table);
-    for (let row = 0; row < ROWS; row++) {
-        const tr = el('tr', {}, tbody);
-        el('td', { class: 'time-cell', 'data-row': row, 'data-col': 'time' }, tr);
-        for (const day of DAYS) (rooms[day] || ['']).forEach((room, col) => el('td', { class: 'day-' + day, 'data-row': row, 'data-col': col }, tr));
-    }
-    return container;
-}
+const skeleton = (building, rooms) => buildSkeleton(building, rooms, ROWS, DAYS);
 const villa = skeleton('Villa', { Mo: ['1.01', '2.05'], Di: ['1.01'] });
 skeleton('Kolibri', { Mo: ['0.3'] });
 for (const day of DAYS) el('button', { class: 'toggle-day-button', 'data-day': day }, body);

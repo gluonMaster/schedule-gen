@@ -269,27 +269,10 @@
     button.textContent = "Сделать регулярным занятием";
   }
 
-  function responseRequiresIndividualRefresh(data) {
-    return !!(
-      data &&
-      (data.force_individual_refresh ||
-        Number(data.individual_cleanup_removed || 0) > 0)
-    );
-  }
-
-  function refreshIndividualLayerForCleanup(data) {
-    if (
-      responseRequiresIndividualRefresh(data) &&
-      typeof window.refreshIndividualLayer === "function"
-    ) {
-      window.refreshIndividualLayer();
-      return true;
-    }
-    return false;
-  }
-
-  function renderConvertButton(blockElement, role, container, onSuccess) {
-    if (!blockElement || !container) return;
+  // onConvert() saves the conversion (POST /api/lessons/<id>/convert through the store)
+  // and returns a promise of its result; the dialog explains a refusal.
+  function renderConvertButton(blockElement, role, container, onConvert) {
+    if (!blockElement || !container || typeof onConvert !== "function") return;
     if (_allowedConvertRoles.indexOf(role) === -1) return;
     if (blockElement.getAttribute("data-lesson-type") !== "trial") return;
     if (blockElement.getAttribute("data-day") === "So") return;
@@ -300,53 +283,22 @@
     btn.textContent = "Сделать регулярным занятием";
 
     btn.addEventListener("click", function () {
-      var blockId = blockElement.getAttribute("data-block-id");
-      if (!blockId) return;
       if (!window.confirm("Занятие станет постоянным. Trial-статус будет снят. Продолжить?")) return;
 
       btn.disabled = true;
       btn.textContent = "Сохранение...";
-
-      var individualUi = window.SchedGenIndividualUI;
-      var lockUi = window.SchedGenLockUI;
-
-      fetch("/api/blocks/" + blockId + "/convert", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          expected_individual_revision:
-            individualUi && typeof individualUi.getIndividualRevision === "function"
-              ? individualUi.getIndividualRevision()
-              : null,
-          lock_version: lockUi && typeof lockUi.getLockVersion === "function" ? lockUi.getLockVersion() : null,
-        }),
-      })
-        .then(function (response) {
-          return response.json();
-        })
-        .then(function (data) {
-          if (data && data.ok) {
-            if (responseRequiresIndividualRefresh(data)) {
-              if (typeof onSuccess === "function") {
-                onSuccess(data.block, data);
-              } else {
-                refreshIndividualLayerForCleanup(data);
-              }
-              resetConvertButton(btn);
-              return;
-            }
-            if (typeof onSuccess === "function") onSuccess(data.block, data);
-            return;
+      Promise.resolve(onConvert()).then(
+        function (result) {
+          if (!result || !result.ok) {
+            var keepDisabled = !!(result && result.code === "NOT_FOUND");
+            resetConvertButton(btn);
+            btn.disabled = keepDisabled;
           }
-          alert("Ошибка: " + (data && data.error ? data.error : "неизвестная ошибка"));
-          refreshIndividualLayerForCleanup(data);
+        },
+        function () {
           resetConvertButton(btn);
-        })
-        .catch(function (error) {
-          alert("Сетевая ошибка: " + error.message);
-          resetConvertButton(btn);
-        });
+        }
+      );
     });
 
     container.appendChild(btn);

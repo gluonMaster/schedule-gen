@@ -4,6 +4,10 @@
   // Client store of the editor page: the lessons by id, the room columns, the data version
   // and the epoch of the database. The page embeds the snapshot of /api/schedule; changes
   // of all users then arrive from /api/changes and are applied one by one.
+  //
+  // Writes go through the actions below; each one saves at once and the block is drawn
+  // from the record the server answers with. A refused write draws the record the store
+  // holds again, so a gesture shown before the answer is rolled back.
 
   var POLL_MS = 5000;
   var HIDDEN_POLL_MS = 30000;
@@ -15,12 +19,18 @@
     lessons: {},
     columns: [],
     conflicts: [],
+    presence: [],
     ready: false,
   };
   var pollTimer = 0;
   var polling = null;
   var stopped = false;
   var noticeTimer = 0;
+  // Lessons a user is dragging, resizing or editing in a dialog: their feed changes wait.
+  var holds = {};
+  var deferred = {};
+  // Lessons this page saw deleted; an older feed answer must not draw them again.
+  var removed = {};
 
   function renderer() {
     return window.SchedGenLessonRender;
@@ -31,7 +41,9 @@
     return !!(auth && typeof auth.isEditMode === "function" && auth.isEditMode());
   }
 
-  function showNotice(message, kind) {
+  var NOTICE_COLORS = { warning: "#c57f00", success: "#2e7d32", error: "#c62828" };
+
+  function showNotice(message, kind, duration) {
     var note = document.getElementById("schedgen-store-notice");
 
     if (!note) {
@@ -40,35 +52,42 @@
       note.style.cssText = [
         "position:fixed", "right:20px", "bottom:20px", "z-index:10020", "max-width:420px",
         "padding:12px 16px", "border-radius:8px", "color:#fff", "font:13px/1.4 sans-serif",
-        "box-shadow:0 8px 20px rgba(0,0,0,.2)",
+        "box-shadow:0 8px 20px rgba(0,0,0,.2)", "white-space:pre-line",
       ].join(";");
       document.body.appendChild(note);
     }
     note.textContent = message;
-    note.style.backgroundColor = kind === "warning" ? "#c57f00" : "#546e7a";
+    note.style.backgroundColor = NOTICE_COLORS[kind] || "#546e7a";
     note.style.display = "block";
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(function () {
       note.style.display = "none";
-    }, 6000);
+    }, duration || 6000);
+  }
+
+  function emit(name, detail) {
+    if (typeof CustomEvent !== "function" || typeof document.dispatchEvent !== "function") return;
+    document.dispatchEvent(new CustomEvent(name, { detail: detail }));
+  }
+
+  function readAnswer(response) {
+    if (response.status === 401) {
+      sessionExpired();
+      return null;
+    }
+    return response.json().then(
+      function (data) {
+        return { status: response.status, data: data || {} };
+      },
+      function () {
+        return { status: response.status, data: {} };
+      }
+    );
   }
 
   function requestJson(url) {
     return fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store" })
-      .then(function (response) {
-        if (response.status === 401) {
-          sessionExpired();
-          return null;
-        }
-        return response.json().then(
-          function (data) {
-            return { status: response.status, data: data || {} };
-          },
-          function () {
-            return { status: response.status, data: {} };
-          }
-        );
-      });
+      .then(readAnswer);
   }
 
   function sessionExpired() {
@@ -147,6 +166,25 @@
     }
   }
 
+  // A record of the server replaces the stored one unless the store already has a newer
+  // version (an older feed answer may arrive after the answer to an own write).
+  function putLesson(lesson) {
+    var current = state.lessons[lesson.id];
+
+    if (removed[lesson.id] || (current && lesson.version < current.version)) {
+      return false;
+    }
+    state.lessons[lesson.id] = lesson;
+    renderer().render(lesson);
+    return true;
+  }
+
+  function dropLesson(id) {
+    removed[id] = true;
+    delete state.lessons[id];
+    renderer().remove(id);
+  }
+
   function applySnapshot(snapshot) {
     var render = renderer();
     var lessons = snapshot.lessons || [];
@@ -159,6 +197,9 @@
     state.lessons = {};
     state.columns = snapshot.columns || [];
     state.conflicts = snapshot.conflicts || [];
+    holds = {};
+    deferred = {};
+    removed = {};
     ensureColumns(state.columns);
     lessons.forEach(function (lesson) {
       state.lessons[lesson.id] = lesson;
@@ -180,7 +221,9 @@
     });
   }
 
+  // A schedule replaced as a whole (another epoch): open dialogs and gestures end first.
   function reloadData() {
+    emit("schedgen:before-reload", {});
     return loadSnapshot().then(function (snapshot) {
       if (!snapshot) return;
       if (lessonsOutsidePage(snapshot.lessons || []).length) {
@@ -188,14 +231,15 @@
         return;
       }
       applySnapshot(snapshot);
-      showNotice("Расписание изменилось целиком и загружено заново.");
+      showNotice("Расписание изменилось целиком и загружено заново.", "warning");
     });
   }
 
   function applyFeed(feed) {
-    var render = renderer();
     var changed = false;
 
+    state.presence = feed.presence || [];
+    emit("schedgen:presence", { presence: state.presence.slice() });
     if (feed.reload_required) {
       return reloadData();
     }
@@ -208,14 +252,19 @@
       changed = ensureColumns(feed.columns) || changed;
     }
     (feed.deleted_ids || []).forEach(function (id) {
-      delete state.lessons[id];
-      render.remove(id);
+      if (holds[id]) {
+        deferred[id] = { deleted: true };
+        return;
+      }
+      dropLesson(id);
       changed = true;
     });
     (feed.lessons || []).forEach(function (lesson) {
-      state.lessons[lesson.id] = lesson;
-      render.render(lesson);
-      changed = true;
+      if (holds[lesson.id]) {
+        deferred[lesson.id] = { lesson: lesson };
+        return;
+      }
+      changed = putLesson(lesson) || changed;
     });
     if (feed.catalog) {
       applyCatalog(feed.catalog);
@@ -233,10 +282,13 @@
     return null;
   }
 
+  var pollRequested = false;
+
   function pollNow() {
     if (polling) return polling;
     if (stopped || !state.ready) return Promise.resolve();
     clearTimeout(pollTimer);
+    pollRequested = false;
     polling = requestJson(
       "/api/changes?since=" + encodeURIComponent(state.dataVersion) +
         "&epoch=" + encodeURIComponent(state.epoch) + (isEditing() ? "&editing=1" : "")
@@ -254,9 +306,216 @@
       })
       .then(function () {
         polling = null;
-        scheduleNext();
+        scheduleNext(pollRequested ? 0 : undefined);
       });
     return polling;
+  }
+
+  // After an own write the conflicts and the changes of others come with the next feed
+  // answer; a request already under way may have read the database before the write.
+  function pollSoon() {
+    if (stopped || !state.ready) return;
+    if (polling) {
+      pollRequested = true;
+    } else {
+      scheduleNext(0);
+    }
+  }
+
+  // --- Holding a lesson while the user works on it -----------------------------------
+
+  function holdLesson(id) {
+    holds[id] = (holds[id] || 0) + 1;
+  }
+
+  // The last change of the feed that waited for the lesson is applied now.
+  function releaseLesson(id) {
+    var entry;
+
+    if (!holds[id]) return;
+    holds[id] -= 1;
+    if (holds[id] > 0) return;
+    delete holds[id];
+    entry = deferred[id];
+    delete deferred[id];
+    if (!entry) return;
+    if (entry.deleted) {
+      dropLesson(id);
+    } else {
+      putLesson(entry.lesson);
+    }
+    refreshLayout();
+  }
+
+  // --- Writes --------------------------------------------------------------------------
+
+  // {ok, status, code, data, networkError}; a request is never repeated by the store.
+  function writeJson(method, url, body) {
+    return fetch(url, {
+      method: method,
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify(body),
+    })
+      .then(readAnswer)
+      .then(
+        function (answer) {
+          var data = answer ? answer.data : {};
+
+          return {
+            ok: !!answer && answer.status === 200 && data.ok !== false,
+            status: answer ? answer.status : 401,
+            code: data.code || (answer ? null : "UNAUTHORIZED"),
+            data: data,
+            networkError: false,
+          };
+        },
+        function (error) {
+          console.warn("Write request failed:", method, url, error);
+          return { ok: false, status: 0, code: "NETWORK_ERROR", data: {}, networkError: true };
+        }
+      );
+  }
+
+  // The block of a saved lesson is drawn from the answer; a lesson the page cannot show
+  // (past the grid) needs a fresh page.
+  function settleSaved(result) {
+    var lesson = result.data.lesson;
+
+    putLesson(lesson);
+    if (!renderer().find(lesson.id)) {
+      reloadPage("Занятие выходит за пределы сетки страницы. Страница перезагружается.");
+      return result;
+    }
+    refreshLayout();
+    pollSoon();
+    return result;
+  }
+
+  // A refused write: the newer record of the server, the deletion, a full reload of
+  // another epoch or, for anything else, the stored record drawn again.
+  function settleRefused(id, result) {
+    var data = result.data || {};
+
+    if (result.code === "EPOCH_CHANGED") {
+      reloadData();
+      return result;
+    }
+    if (data.current && !Array.isArray(data.current) && data.current.id) {
+      putLesson(data.current);
+    } else if (result.code === "NOT_FOUND" && id) {
+      dropLesson(id);
+    } else if (id && state.lessons[id]) {
+      renderer().render(state.lessons[id]);
+    }
+    refreshLayout();
+    return result;
+  }
+
+  function lessonWrite(id, method, url, body) {
+    return writeJson(method, url, body).then(function (result) {
+      return result.ok ? settleSaved(result) : settleRefused(id, result);
+    });
+  }
+
+  function expectedVersion(id, version) {
+    if (typeof version === "number") return version;
+    return state.lessons[id] ? state.lessons[id].version : null;
+  }
+
+  function lessonUrl(id) {
+    return "/api/lessons/" + encodeURIComponent(id);
+  }
+
+  function createLesson(lesson) {
+    return lessonWrite(null, "POST", "/api/lessons", { epoch: state.epoch, lesson: lesson });
+  }
+
+  // changes: only the fields the user changed.
+  function patchLesson(id, changes, version) {
+    return lessonWrite(id, "PATCH", lessonUrl(id), {
+      epoch: state.epoch, expected_version: expectedVersion(id, version), changes: changes,
+    });
+  }
+
+  function convertLesson(id, version) {
+    return lessonWrite(id, "POST", lessonUrl(id) + "/convert", {
+      epoch: state.epoch, expected_version: expectedVersion(id, version),
+    });
+  }
+
+  function deleteLesson(id, version) {
+    return writeJson("DELETE", lessonUrl(id), { epoch: state.epoch, expected_version: expectedVersion(id, version) })
+      .then(function (result) {
+        if (!result.ok) return settleRefused(id, result);
+        dropLesson(id);
+        refreshLayout();
+        pollSoon();
+        return result;
+      });
+  }
+
+  function addColumn(building, day, room) {
+    return writeJson("POST", "/api/columns", { epoch: state.epoch, building: building, day: day, room: room })
+      .then(function (result) {
+        var column = result.data.column;
+
+        if (!result.ok) return settleRefused(null, result);
+        if (renderer().ensureColumn(column.building, column.day, column.room) < 0) {
+          reloadPage("Колонку нельзя показать на этой странице. Страница перезагружается.");
+          return result;
+        }
+        refreshLayout();
+        pollSoon();
+        return result;
+      });
+  }
+
+  function columnLessons(building, day, room) {
+    return Object.keys(state.lessons).map(function (id) {
+      return state.lessons[id];
+    }).filter(function (lesson) {
+      return lesson.building === building && lesson.day === day && lesson.room === room;
+    });
+  }
+
+  // Deletes the column with exactly the lessons this page shows in it. The page column
+  // itself is removed by the caller, which knows its place.
+  function deleteColumn(building, day, room) {
+    var expected = columnLessons(building, day, room).map(function (lesson) {
+      return { id: lesson.id, version: lesson.version };
+    });
+
+    return writeJson("DELETE", "/api/columns", {
+      epoch: state.epoch, building: building, day: day, room: room, expected_lessons: expected,
+    }).then(function (result) {
+      if (result.ok) {
+        (result.data.deleted_ids || []).forEach(dropLesson);
+        refreshLayout();
+        pollSoon();
+        return result;
+      }
+      if (Array.isArray(result.data.current)) {
+        result.data.current.forEach(putLesson);
+      }
+      return settleRefused(null, result);
+    });
+  }
+
+  function addCatalogItem(key, value) {
+    return writeJson("POST", "/api/spiski/add", { key: key, value: value }).then(function (result) {
+      var list = window.spiskiData && window.spiskiData[key];
+      var known;
+
+      if (!result.ok) return result;
+      known = Array.isArray(list) && list.some(function (item) {
+        return String(item).toLowerCase() === String(value).toLowerCase();
+      });
+      if (Array.isArray(list) && !known) list.push(value);
+      pollSoon();
+      return result;
+    });
   }
 
   function scheduleNext(delay) {
@@ -333,8 +592,29 @@
     getDataVersion: function () {
       return state.dataVersion;
     },
+    getPresence: function () {
+      return state.presence.slice();
+    },
     pollNow: pollNow,
     reloadData: reloadData,
+    showNotice: showNotice,
+    holdLesson: holdLesson,
+    releaseLesson: releaseLesson,
+    isHeld: function (id) {
+      return !!holds[id];
+    },
+    redraw: function (id) {
+      if (state.lessons[id]) renderer().render(state.lessons[id]);
+      refreshLayout();
+    },
+    createLesson: createLesson,
+    patchLesson: patchLesson,
+    convertLesson: convertLesson,
+    deleteLesson: deleteLesson,
+    addColumn: addColumn,
+    deleteColumn: deleteColumn,
+    columnLessons: columnLessons,
+    addCatalogItem: addCatalogItem,
   };
 
   if (document.readyState === "loading") {

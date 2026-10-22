@@ -10,7 +10,10 @@ import pytest
 from conftest import NEXT_DATE, ROOT, lesson
 from gear_xls import editor_page, runtime_paths
 
-REMOVED_SCRIPTS = ("lock_ui", "base_sync_ui", "individual_ui", "backup_ui", "conflict_detector", "export_to_excel")
+REMOVED_SCRIPTS = ("lock_ui", "base_sync_ui", "backup_ui", "conflict_detector", "export_to_excel")
+# Editing changes the page only through the server: no DOM-only drag, create or delete paths.
+REMOVED_CODE = ("DragDropService", "initDragAndDrop", "createNewBlock", "initDeleteBlocksObserver",
+                "lock_version", "expected_individual_revision", "/api/blocks")
 
 
 @pytest.fixture
@@ -91,6 +94,10 @@ def test_page_connects_only_current_scripts_with_content_versions(page_api):
     for name in REMOVED_SCRIPTS:
         assert name not in html
     assert "ConflictDetector" not in html and "collectScheduleData" not in html
+    served_code = html + "".join(client.get(url).get_data(as_text=True) for url in sources)
+    for name in REMOVED_CODE:
+        assert name not in served_code, name
+    assert 'id="menuItemAddColumn" onclick="openAddColumnDialog()"' in html
 
     # A changed file gets a new URL on the next page.
     auth_ui = os.path.join(runtime_paths.get_static_dir(), "auth_ui.js")
