@@ -1,6 +1,6 @@
 # ScheduleGen
 
-Weekly timetable planning for a children's education centre. A constraint solver (Google OR-Tools CP-SAT) places group lessons so that teachers, groups and rooms never clash. Staff then fine-tune the week in a browser editor, add individual and tutoring lessons, and print timetables for teachers and groups.
+Weekly timetable planning for a children's education centre. A constraint solver (Google OR-Tools CP-SAT) places group lessons so that teachers, groups and rooms never clash. Staff then maintain the week together in a browser editor, add individual, tutoring and trial lessons or room rentals, and publish the timetable.
 
 I built it for Kinder- und Elternzentrum Kolibri e.V. in Dresden.
 
@@ -12,9 +12,10 @@ I built it for Kinder- und Elternzentrum Kolibri e.V. in Dresden.
 
 - Reads lessons from an Excel planning workbook: teacher, group, main and alternative rooms, building, duration, a fixed start or a time window, linked lessons and pauses.
 - Finds conflict-free start times and rooms with CP-SAT and writes the timetable back to Excel.
-- Turns the result into an interactive browser editor (Flask) with logins, roles, edit locks and protection against overwriting someone else's newer changes. Depending on their role, users add individual, tutoring and trial lessons or room rentals; admins export the edited week back to Excel.
-- Prints timetables per teacher and per group (PDF and HTML) and exports calendar files.
-- Runs on a Windows office PC with a small desktop control panel.
+- Keeps the week in one SQLite database and serves a browser editor (Flask) where several people work at the same time, each within their role: every change is saved at once, other pages pick it up within seconds, and a change based on an outdated version is refused instead of overwriting someone else's work. The server checks every change for teacher, group and room clashes and highlights them for everyone.
+- Publishes the timetable as PDF and HTML straight from the database and refuses while lessons clash. Per-teacher and per-group timetables can still be printed from a solver result workbook.
+- Exports the database to Excel and closes the loop of preferences: export → planning workbook → solver → result loaded back into the database.
+- Runs on a Windows office PC with a small desktop control panel, daily database backups and restore from the browser.
 
 ## How it works
 
@@ -22,9 +23,11 @@ I built it for Kinder- und Elternzentrum Kolibri e.V. in Dresden.
 flowchart LR
     A[Planning workbook<br/>Excel] --> B[Optimizer<br/>OR-Tools CP-SAT]
     B --> C[Schedule workbook]
-    C --> D[Browser editor<br/>Flask + JS]
-    D -- export --> C
-    C --> E[Printable timetables<br/>PDF / HTML]
+    C -- load --> D[(Schedule database<br/>SQLite)]
+    E[Browser editor<br/>Flask + JS] <--> D
+    D --> F[Published timetable<br/>PDF / HTML]
+    D -- export --> G[Excel export]
+    G -- macro --> A
 ```
 
 ## Try it
@@ -64,7 +67,14 @@ data["users"][0]["password_hash"] = bcrypt.hashpw(
 path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 ```
 
-The editor works on a generated schedule, so start from the desktop app (`gui.py`) or `gear_xls/main.py`, which convert a schedule workbook into the editor page. Starting `gear_xls/server_routes.py` on its own gives you an empty editor. The full Excel-to-editor pipeline is described in [PROJECT_MAP.md](PROJECT_MAP.md). The server writes its state, logs and a generated session key next to the code, so use a separate copy for experiments.
+4. The editor keeps everything in `gear_xls/schedule_state/schedgen.sqlite3`. Create an empty database once; the same script also moves the files of the former JSON-based editor into it if they are there:
+
+```powershell
+New-Item -ItemType Directory -Force gear_xls/schedule_state | Out-Null
+.\.venv\Scripts\python.exe gear_xls/scripts/migrate_to_sqlite.py apply --source-root . --db gear_xls/schedule_state/schedgen.sqlite3 --report gear_xls/schedule_state/migration_report.json
+```
+
+Then start `gear_xls/server_routes.py` and load a solver result into the database with button 3 of the desktop app (`gui.py`); button 7 publishes the timetable from the database. The data contracts and the whole cycle are described in [PROJECT_MAP.md](PROJECT_MAP.md), the editor in [gear_xls/ARCHITECTURE.md](gear_xls/ARCHITECTURE.md). The server writes its database, backups, logs and a generated session key next to the code, so use a separate copy for experiments.
 
 ## Working on the code
 
@@ -72,10 +82,11 @@ The editor works on a generated schedule, so start from the desktop app (`gui.py
 - Ignore rules keep local data and outputs out of Git, but they can't spot a private value pasted into a tracked file. Look at `git diff --cached` before pushing.
 - JSON and text files are ignored by default. If a new source file or test fixture needs one of these formats, add a narrow exception after checking what's inside.
 
-Tests run with pytest (install [requirements-dev.txt](requirements-dev.txt)). Some editor tests create state in temporary folders, but not every older script is isolated, so run them in a separate copy:
+Tests run with pytest (install [requirements-dev.txt](requirements-dev.txt)) and Node. The editor tests build their database in temporary folders, but not every older script is isolated, so run them in a separate copy:
 
 ```powershell
-python -m pytest -q tests/test_rental_conflicts_dates.py tests/test_rental_excel_roundtrip.py tests/test_rental_model_editor.py tests/test_rental_operator_sync.py tests/test_schedule_js_refresh.py tests/test_server_log_policy.py
+python -m pytest -q tests/test_sqlite_storage.py tests/test_sqlite_migration.py tests/test_schedule_api.py tests/test_schedule_api_rules.py tests/test_schedule_page.py tests/test_backups.py tests/test_publication.py tests/test_excel_db.py
+node tests/lesson_edit_smoke.js
 ```
 
 ## Where things are
@@ -84,9 +95,10 @@ python -m pytest -q tests/test_rental_conflicts_dates.py tests/test_rental_excel
 | --- | --- |
 | Optimizer and input | `main_sch.py`, `reader.py`, `scheduler_base.py`, constraint modules |
 | Desktop app | `gui.py`, `gui_services/`, `server_tray.py` |
-| Browser editor | `gear_xls/server_routes.py`, `gear_xls/state_manager.py`, `gear_xls/static/`, `gear_xls/js_modules/` |
-| Excel exchange | `gear_xls/schedule_exchange.py`, `gear_xls/excel_parser.py`, `gear_xls/excel_exporter.py` |
-| Printable timetables | `visualiser/`, `visualiserTV/` |
+| Schedule database | `gear_xls/storage/`, `gear_xls/scripts/migrate_to_sqlite.py`, `gear_xls/backup_manager.py` |
+| Browser editor | `gear_xls/server_routes.py`, `gear_xls/api_routes.py`, `gear_xls/editor_page.py`, `gear_xls/static/`, `gear_xls/js_modules/` |
+| Excel exchange | `gear_xls/excel_db_export.py`, `gear_xls/excel_db_import.py`, `gear_xls/schedule_exchange.py`, `gear_xls/excel_parser.py`, `gear_xls/excel_exporter.py` |
+| Published timetables | `gear_xls/publication.py`, `visualiser/`, `visualiserTV/` |
 | Excel macros (VBA) | `xlsx_initial/PlanningMacros.bas`, `gear_xls/Modul1.bas` |
 
 Parts of the interface and older module notes are in Russian or German, and the Excel layout follows one centre's planning sheet.

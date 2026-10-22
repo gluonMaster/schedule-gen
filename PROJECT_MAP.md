@@ -1,141 +1,115 @@
 # Карта проекта `SchedGen_PreRelease`
 
-Репозиторий объединяет несколько почти независимых подсистем вокруг одного цикла работы с расписанием:
+Репозиторий объединяет несколько подсистем вокруг одного цикла работы с расписанием:
 
-1) **Оптимизация (OR-Tools / CP-SAT)**: входной Excel формата *Plannung* → вычисление расписания → выходной Excel формата *Schedule*
-2) **Визуализация**: выходной Excel (*Schedule*) → PDF/HTML/экспорты по учителям и группам
-3) **Редактирование в браузере (gear_xls)**: Excel (*Schedule*) → интерактивный HTML (drag&drop) → мультипользовательское редактирование → экспорт обратно в Excel (*Schedule*)
-4) **GUI-обвязка**: кнопки, которые запускают пункты 1–3 и вспомогательные операции (включая цикл "newpref")
+1) **База расписания (SQLite)** — единственный источник данных: все занятия всех типов, колонки аудиторий, справочники, журнал изменений
+2) **Редактор в браузере (gear_xls)** — Flask + JS: все роли правят базу одновременно, каждое изменение сохраняется сразу
+3) **Публикация** — HTML/PDF строятся визуализатором прямо из базы (кнопки GUI 4/7/8), без Excel и оптимизатора
+4) **Оптимизация (OR-Tools / CP-SAT)** — контур предпочтений: экспорт базы → `newpref.xlsx` (*Plannung*) → оптимизатор → результат (*Schedule*) обратно в базу
+5) **GUI-обвязка** — кнопки на сервере для публикации, Excel-контура и запуска оптимизатора
 
-Ниже — "что где лежит", точки входа и основные контракты данных.
+Ниже — что где лежит, точки входа и контракты данных.
 
 ---
 
 ## 1) Директории верхнего уровня
 
 ### `xlsx_initial/`
-Исходные Excel-файлы для оптимизатора.
-- `xlsx_initial/schedule_planning.xlsx` — основной вход для оптимизации (лист `Plannung`)
-- `xlsx_initial/newpref.xlsx` — альтернативный вход (генерируется из экспортов gear_xls через макрос)
+Excel-файлы оптимизатора.
+- `xlsx_initial/schedule_planning.xlsx` — исходный вход оптимизации (лист `Plannung`)
+- `xlsx_initial/newpref.xlsx` — вход из базы: строится кнопкой 7.0 (экспорт базы → макрос `Modul1.bas`)
 
 ### `gear_xls/`
-Генератор интерактивного HTML-расписания, мультипользовательский Flask-сервер и обратный экспорт в Excel.
-- Вход: Excel с листом `Schedule` (колонки по позиции A..I, заголовки не критичны для парсера)
-- Выход: `gear_xls/html_output/schedule.html` и экспортируемые Excel в `gear_xls/excel_exports/`
+База расписания, мультипользовательский Flask-сервер, страница редактора, публикация и обмен с Excel. Подробно — `gear_xls/ARCHITECTURE.md`.
+- `gear_xls/storage/` — слой SQLite: соединение и прагмы (`db.py`), схема (`schema.py`), правила записи (`records.py`), транзакции и журнал (`repository.py`), миграция прежних файлов (`legacy_import.py`) и обратная выгрузка для отката (`legacy_export.py`)
+- `gear_xls/server_routes.py` — Flask-приложение: вход, `/schedule`, `/health`, проверка `Origin`; маршруты в Blueprint: `api_routes.py` (занятия, колонки, справочники, лента изменений), `backup_routes.py` (резервные копии), `schedule_admin_routes.py` (экспорт в Excel, «Новое расписание»), `rooms_routes.py` (отчёт аудиторий)
+- `gear_xls/editor_page.py` — страница `/schedule` при каждом запросе: каркас из `generators/`, встроенные модули `html_javascript.py`, снимок данных и внешние скрипты `static/` с версиями по хешу (`asset_versions.py`)
+- `gear_xls/static/` — клиент: `schedule_store.js` (данные, версии, лента), `lesson_render.js` (единственный рендер блоков), `lesson_gestures.js` (перетаскивание и ресайз), `lesson_edit.js` (диалоги, отказы 409/404, предупреждения о пересечениях), `auth_ui.js` (роли, навигация), `backup_ui.js`, `rooms_report.js`, поиск
+- `gear_xls/js_modules/` — встроенные модули страницы (сетка, позиционирование, колонки, меню, диалоги)
+- `gear_xls/lesson_rules.py`, `schedule_conflicts.py` — правила записей и проверка пересечений (правило оптимизатора `rental_conflicts.fixed_conflict_type`)
+- `gear_xls/publication.py` — публикация из базы (GUI 4/7/8, CLI `scripts/publish_from_db.py`)
+- `gear_xls/excel_db_export.py`, `excel_db_import.py`, `group_replacement.py` — экспорт базы в Excel, загрузка результата оптимизации, «Новое расписание»
+- `gear_xls/scripts/` — `migrate_to_sqlite.py` (dry-run / apply / export-legacy), `publish_from_db.py`, `set_password.py`
+- `gear_xls/windows_runtime.py` — tray: запуск и остановка Flask на сервере
+- `gear_xls/config/` — `users.json` (bcrypt), `secret_key.txt`, `server.json`
+- `gear_xls/schedule_state/` — база `schedgen.sqlite3`; прежние `base_schedule.json`, `individual_lessons.json`, `lock.json` на сервере остаются архивом
+- `gear_xls/backups/` — резервные копии базы (ZIP); `gear_xls/excel_exports/` — экспорты в Excel
 
-Подкаталоги:
-- `gear_xls/services/` — "пайплайн" Excel → структура → HTML
-- `gear_xls/generators/` — модульная генерация HTML (координатор + генераторы структуры/таблиц/блоков)
-- `gear_xls/js_modules/` — JS-модули для интерактивности/экспорта (27 файлов). Добавлены в Phase 6:
-  - `menu.js` — hamburger-меню: `initMenu()`, `toggleMenu()`, `closeMenu()`, `handleNewSchedule()`, `openAddColumnDialog()`. Реализует dropdown, фильтр типов занятий, "Опубликовать расписание" (admin), Escape/outside-click, confirmation modal и пересоздание расписания (Villa: 16 кабинетов, Kolibri: 7 кабинетов).
-  - `column_delete.js` (212 строк) — удаление колонок: `initColumnDeleteButtons()`, `removeColumn(building, day, colIndex)`. MutationObserver навешивает кнопки "×" на `<th>`; после удаления перемапирует `data-col` и `data-col-index` через `oldIndexToRoom`.
-  - `dropdown_widget.js` — переиспользуемый autocomplete-виджет (`createAutocompleteInput`): клавиатурная навигация, подтверждение нового значения, персистентность через `POST /api/spiski/add`.
-  Добавлены в Phase 7:
-  - `block_content_sync.js` — синхронизация содержимого блока после drag-drop и resize: `syncBlockContent(block)` читает `data-day`/`data-col-index`/`data-start-row`/`data-row-span`, извлекает кабинет из заголовка колонки (`extractRoomFromDayHeader`), вычисляет время из `gridStart + startRow * timeInterval` и перестраивает innerHTML блока в формате 5 строк `subject/teacher/students/room/time`. Экспортируется как `window.syncBlockContent`. Вызывается из `block_drop_service.js`, `block_positioning.js`, `block_resize.js`.
-  - `block_resize.js` — вертикальное изменение размера блоков уроков перетаскиванием нижнего края: `initBlockResize()` регистрирует обработчики событий на уровне document (фаза capture для mousedown), `window.isResizing` — геттер активного состояния resize. Зона захвата — нижние 6 px блока (`RESIZE_ZONE_PX`). Координирует с `DragDropService.setPreventDrag()` для предотвращения одновременного drag. Вызывается из `app_initialization.js`.
-- `gear_xls/static/` — статические ресурсы мультипользовательского UI (инъектируются сервером в ответ `/schedule`):
-  - `auth_ui.js` — ролевое управление UI (admin/editor/viewer), навигационная панель, `SchedGenAuthUI`
-  - `lock_ui.js` — баннер блокировки редактирования, heartbeat, принудительный сброс, `SchedGenLockUI`
-  - `base_sync_ui.js` — публикация базового расписания, синхронизация ревизий, `SchedGenBaseSyncUI`, `window.publishSchedule`
-  - `individual_ui.js` — CRUD индивидуальных занятий через REST API, перехват DOM-событий, `SchedGenIndividualUI`
-  - `rooms_report.js` — клиентская часть страницы аудиторий
-  - `nav.css` — стили навигационной панели
-- `gear_xls/config/` — учётные записи (`users.json` с bcrypt-хэшами) и секрет Flask-сессии (`secret_key.txt`)
-- `gear_xls/schedule_state/` — runtime JSON-состояние: блокировка (`lock.json`), базовое расписание (`base_schedule.json`), индивидуальные занятия (`individual_lessons.json`)
-- `gear_xls/scripts/` — утилиты администратора: `set_password.py` для обновления паролей в `users.json`
-- `gear_xls/html_output/` — генерируемый HTML (артефакт)
-- `gear_xls/excel_exports/` — Excel-экспорты из веб-интерфейса (артефакт)
-- `gear_xls/pdfs/` — PDF-артефакты (если включены соответствующие шаги)
-
-**Роли пользователей:**
-- `admin` — полный доступ: редактирование, публикация базового расписания, экспорт в Excel, принудительный сброс блокировки
-- `editor` — может захватить блокировку, создавать/редактировать/удалять индивидуальные и nachhilfe занятия; не может трогать групповые блоки и публиковать
+**Роли пользователей** (`gear_xls/config/users.json`):
+- `admin` — все типы, включая групповые; колонки; справочники; экспорт и загрузка Excel; «Новое расписание»; резервные копии и восстановление
+- `editor` — individual, nachhilfe, trial; перевод trial в обычный тип; добавление колонок, удаление колонки без групповых и аренды
+- `organizer` — только аренда (rental); добавление колонок, удаление пустой колонки или колонки только с арендой
 - `viewer` — только просмотр
 
+Глобальной блокировки нет: пользователь сам включает у себя режим редактирования, на других это не влияет.
+
 ### `visualiser/`
-"Продуктовая" визуализация расписания из Excel в PDF/HTML и пакетные экспорты.
-- Вход: `visualiser/optimized_schedule.xlsx` (лист `Schedule` с **англ.** колонками: `subject, group, teacher, room, building, day, start_time, end_time, duration`)
-- Выход: `visualiser/enhanced_schedule_visualization.pdf` + `visualiser/enhanced_schedule_visualization.html`
-  и подпапки `visualiser/teacher_schedules/`, `visualiser/group_schedules/`
+Визуализация расписания в PDF/HTML.
+- Вход публикации: JSON-снимок базы `visualiser/schedule_snapshot.json` (`--input-json`)
+- Прежний вход: `visualiser/optimized_schedule.xlsx` (лист `Schedule` с **англ.** колонками) — при нём строятся и PDF по преподавателям и группам
+- Выход: `visualiser/enhanced_schedule_visualization.pdf` + `.html`
 
 ### `visualiserTV/`
-Почти тождественный `visualiser/`, но "заточен" под телевизор/экран (PDF с заданными размерами холста).
+Почти тождественный `visualiser/`, но под телевизор (PDF с заданными размерами холста); вход — свой снимок `visualiserTV/schedule_snapshot.json`.
 
 ### `gui_services/`
-Сервисные модули для GUI-обвязки (Tkinter) — разнесено по слоям: UI, файлы, процессы, действия, лог.
+Сервисные модули GUI (Tkinter): UI, файлы, процессы, лог; действия — `app_actions.py`, `publication_actions.py` (4/7/8), `preference_actions.py` (3 и 7.0).
 
 ### `dist/`
-Скомпилированный артефакт `ScheduleGenerator.exe` (судя по коду — сборка через PyInstaller; конфиги сборки в репозитории не найдены).
-
-### Прочие "артефактные" директории
-- `excel_exports/` (в корне) — сейчас пустая; выглядит как место под выходные экспорты
-- `__pycache__/` — кэш Python
+Скомпилированный артефакт `ScheduleGenerator.exe` (сборка PyInstaller; конфиги сборки в репозитории не найдены).
 
 ---
 
-## 2) Основные точки входа (что запускать)
+## 2) Основные точки входа
 
-### GUI "главное окно"
-- `gui.py` — основной "редактор/лаунчер" (Tkinter) с кнопками под шаги оптимизации/визуализации/gear_xls/newpref.
-  - использует `gui_services/*`
+### GUI на сервере
+- `gui.py` — кнопки:
+  - 2 — оптимизация (`main_sch.py`), 2.1 — открыть результат;
+  - 3 — загрузить результат оптимизации в базу; 3.1 / 3.2 — запустить сервер, открыть веб-приложение;
+  - 4 — предпросмотр из базы (без копирования), 4.1 / 4.2 — открыть PDF / HTML;
+  - 7.0 — новые предпочтения из базы (`newpref.xlsx`); 7 — опубликовать из базы (проверка пересечений → визуализатор → OneDrive);
+  - 8 — TV-визуализатор из базы.
 
-### Оптимизация расписания (OR-Tools)
-- `main_sch.py` — CLI для запуска оптимизатора:
-  - читает `Plannung` через `reader.py`
-  - запускает модель `scheduler_base.py`
-  - пишет Excel в `visualiser/optimized_schedule.xlsx` (по умолчанию) через `output_utils.py`
+### Веб-редактор
+- `gear_xls/server_routes.py` — Flask-сервер (на сервере его запускает tray, `server_tray.py`; вручную — `python gear_xls/server_routes.py`)
+- `start_flask.bat` — батник с захардкоженным путём сервера
 
-### Web-редактор расписания (HTML)
-- `gear_xls/main.py` — GUI для выбора Excel-файла (*Schedule*) и генерации интерактивной HTML-версии (single-user / admin-режим)
-- `gear_xls/server_routes.py` — полноценный мультипользовательский Flask-сервер: аутентификация (`/login`, `/logout`), просмотр расписания (`/schedule`), REST API блоков/колонок/блокировки/публикации, аудитории (`/rooms`), экспорт в Excel (только admin). Можно запустить напрямую: `python gear_xls/server_routes.py`
-- `start_flask.bat` — батник, запускающий `gear_xls/server_routes.py` (путь внутри батника захардкожен)
+### Оптимизация
+- `main_sch.py` — CLI оптимизатора: `Plannung` через `reader.py` → модель `scheduler_base.py` → `visualiser/optimized_schedule.xlsx` через `output_utils.py`
 
-### Визуализация в PDF/HTML
-- `visualiser/example_usage_enhanced.py` — типовой запуск "enhanced" визуализатора
-- `visualiserTV/schedule_visualizer_main.py` / `visualiserTV/example_usage_enhanced.py` — аналогично для TV-варианта
+### Публикация и обслуживание базы
+- `gear_xls/scripts/publish_from_db.py publish|preview|tv [--lesson-type F]` — то же, что кнопки 7/4/8
+- `gear_xls/scripts/migrate_to_sqlite.py dry-run|apply|export-legacy` — перенос прежних файлов в базу и обратно
 
 ---
 
-## 3) Контракты данных (Excel форматы) — самое важное
+## 3) Контракты данных — самое важное
 
-### 3.1 Вход оптимизатора: лист `Plannung` (14-строчные секции)
-Файл: `xlsx_initial/schedule_planning.xlsx` или `xlsx_initial/newpref.xlsx`
-Чтение: `reader.py:ScheduleReader.read_excel()`
+### 3.1 База `gear_xls/schedule_state/schedgen.sqlite3`
+- `lessons`: `id` (UUID), `lesson_type` (group / individual / nachhilfe / trial / rental), `building` (Villa / Kolibri), `day` (Mo–So), `room` (без префикса здания), `start_time` / `end_time` («HH:MM», хранятся точно), `subject`, `teacher`, `students` (у групповых — группа, у аренды — описание), `color` (`#rrggbb`), `trial_dates` / `rental_dates` (ISO-даты своего типа), `metadata`, `version`
+- `room_columns` (явные колонки, в том числе пустые), `catalog_items` (бывшие `spiski/*.txt`), `change_log` (журнал; последний `seq` = `data_version`), `meta` (`epoch`, отметки очистки trial, публикации, автокопии, миграции)
+- Каждое изменение — одна транзакция с проверкой версии записи и эпохи. Массовая замена (восстановление, загрузка результата оптимизации, «Новое расписание») поднимает эпоху.
 
-Ключевые моменты:
-- лист должен называться `Plannung` (поиск по `lower() == "plannung"`)
-- каждая "секция занятия" занимает 14 строк
-- в секции используются колонки **B/C/D**:
-  - `B` — основное занятие; `C/D` — "связанные" занятия (цепочка B→C→D)
-- `reader.py` проставляет связи: `linked_classes`, `previous_class`, `next_class`
+### 3.2 Снимок публикации: `visualiser/schedule_snapshot.json`
+`{format: "schedgen.publication_snapshot", version: 1, created_at, created_by, epoch, data_version, records: [...]}`; запись — `subject, group (= students), teacher, room, building, day, start_time, end_time, duration, lesson_type, trial_dates_json, rental_dates_json, block_id`. Перезаписывается каждой публикацией; историю хранит журнал базы.
 
-### 3.2 Выход оптимизатора: лист `Schedule` (табличный формат)
-Файл по умолчанию: `visualiser/optimized_schedule.xlsx`
-Генерация: `output_utils.export_to_excel()`
+### 3.3 Выход оптимизатора: лист `Schedule` (табличный формат)
+Файл по умолчанию: `visualiser/optimized_schedule.xlsx`, генерация `output_utils.export_to_excel()`.
+Колонки (английские имена): `subject, group, teacher, room, building, day, start_time, end_time, duration, pause_before, pause_after`; листы `T_<teacher>`, `G_<group>`, `R_<room>`, скрытый `__schedule_sync` переносится из входа.
 
-Колонки (английские имена):
-`subject, group, teacher, room, building, day, start_time, end_time, duration, pause_before, pause_after`
+### 3.4 Экспорт базы в Excel: лист `Schedule` (A–K + L–P)
+`gear_xls/excel_db_export.py` → `gear_xls/excel_exports/schedule_export_<время>.xlsx`:
+- A–K с **русскими** заголовками («Занятие», «Группа», …, «Даты (JSON)»), служебные L–P: `block_id`, `rental_dates_json`, `source_layer`, `color`, `block_metadata_json`;
+- скрытый `__schedule_sync`: `format_version 1`, `source_base_revision` / `source_individual_revision` = `db:<эпоха>:<seq последнего изменения групповых / управляемых>`, `snapshot_scope full`.
 
-Также создаются листы:
-- `T_<teacher>` — по преподавателям
-- `G_<group>` — по группам
-- `R_<room>` — по кабинетам
+Читает `gear_xls/excel_parser.py` (по позиции колонок; понимает и выход оптимизатора). `visualiser/` ждёт **английские** имена, поэтому экспорт в визуализатор напрямую не подаётся.
 
-### 3.3 Web-редактор: лист `Schedule` (позиционный формат A..I)
-Чтение: `gear_xls/excel_parser.py` (берет значения по колонкам, не по именам)
+### 3.5 Вход оптимизатора: лист `Plannung` (14-строчные секции)
+Файл: `xlsx_initial/schedule_planning.xlsx` или `xlsx_initial/newpref.xlsx`; чтение `reader.py:ScheduleReader.read_excel()`.
+- лист `Plannung` (поиск по `lower() == "plannung"`); каждая секция — 14 строк;
+- колонки **B/C/D**: `B` — основное занятие, `C/D` — связанные (цепочка B→C→D); `reader.py` проставляет `linked_classes`, `previous_class`, `next_class`.
 
-Экспорт из веба:
-- `gear_xls/excel_exporter.py` пишет `Schedule` с русскими заголовками ("Занятие", "Группа", …), но порядок колонок соответствует A..I.
-
-Важное следствие:
-- `visualiser/` **ожидает английские имена колонок** (см. `visualiser/data_processor.py`), поэтому Excel, экспортированный из `gear_xls`, может не подходить для визуализатора без нормализации заголовков.
-
-### 3.4 Цикл "newpref.xlsx" (возврат к формату `Plannung`)
-Идея: из Excel-экспорта web-редактора (*Schedule*) сделать новый вход оптимизатора (*Plannung*).
-
-Реализация:
-- `gear_xls/convert_to_xlsm.py` (или аналогичный код в `gui_services/app_actions.py`) конвертирует `.xlsx` → `.xlsm` и добавляет VBA-модуль `gear_xls/Modul1.bas`
-- макрос `CreateSchedulePlanning` создает `xlsx_initial/newpref.xlsx` (лист `Plannung`) из листа `Schedule`
+`newpref.xlsx` строит макрос `CreateSchedulePlanning` из `gear_xls/Modul1.bas` по экспорту базы (3.4); отметка `__schedule_sync` переносится в него и дальше в результат оптимизатора.
 
 ---
 
@@ -152,27 +126,28 @@
 - `objective.py` — целевая функция (перемещения/окна) + доп.веса из `timewindow_adapter.py`
 - `timewindow_adapter.py` / `sequential_scheduling*.py` — эвристики/адаптеры под временные окна и последовательное размещение
 - `output_utils.py` — экспорт решения в Excel
+- `rental_conflicts.py` — общее правило попарного конфликта фиксированных занятий (оптимизатор, проверка публикации, сервер редактора)
 
 Старые/параллельные визуализаторы (в корне):
-- `schedule_visualizer.py` / `visualisation.py` — matplotlib-визуализации (похоже, историческое/вспомогательное)
+- `schedule_visualizer.py` / `visualisation.py` — matplotlib-визуализации (историческое/вспомогательное)
 
 ---
 
-## 5) Как примерно устроен "сквозной" сценарий
+## 5) Сквозной сценарий
 
-1) **Оптимизация**: `main_sch.py` берет `xlsx_initial/schedule_planning.xlsx` → пишет `visualiser/optimized_schedule.xlsx`
-2) **Визуализация**: `visualiser/example_usage_enhanced.py` берет `optimized_schedule.xlsx` → делает PDF/HTML/экспорты
-3) **Правки**: `gear_xls/main.py` берет Excel с листом `Schedule` → делает интерактивный HTML; `gear_xls/server_routes.py` обслуживает мультипользовательское редактирование и позволяет экспортить правки в новый Excel (только admin)
-4) **Возврат в оптимизатор** (опционально): экспорт gear_xls → `.xlsm` + макрос → `xlsx_initial/newpref.xlsx` → снова `main_sch.py`
-
-GUI (`gui.py`) пытается "склеить" это кнопками, но под капотом в основном просто запускает соответствующие скрипты.
+1) **Повседневная работа**: администратор (групповые), редактор (индивидуальные, Nachhilfe, пробные) и организатор (аренда) одновременно правят расписание в браузере. Каждое изменение сразу записывается в базу и через несколько секунд видно остальным; пересечения подсвечиваются у всех.
+2) **Публикация**: кнопка 7 на сервере — снимок базы → проверка пересечений (при любом пересечении отказ со списком) → визуализатор → PDF/HTML → копия в OneDrive → отметка публикации (админ видит её в редакторе). Кнопка 4 — то же без копирования, кнопка 8 — TV.
+3) **Контур предпочтений** (по необходимости): 7.0 — экспорт базы → `newpref.xlsx`; правка предпочтений в `Plannung`; 2 — оптимизатор → `optimized_schedule.xlsx`; 3 — загрузка групповых занятий в базу, если с экспорта групповые не менялись (иначе — новый экспорт). Индивидуальные, Nachhilfe, пробные и аренда всегда остаются из базы.
+4) **Новый учебный год**: «Новое расписание» в меню админа (групповые удаляются, колонки по умолчанию) → результат оптимизации из `schedule_planning.xlsx` загружается кнопкой 3.
+5) **Страховка**: ежедневная автокопия, копии перед каждой массовой заменой, ручные копии и восстановление из меню админа.
 
 ---
 
 ## 6) Конфиги и "технические" файлы
 
-- `config.json` — локальные настройки автокопирования артефактов визуализации (см. `README.md`)
+- `config.json` — копирование публикации (`copy_destination_path`, `auto_copy_enabled`), учебный год, `trial_intake` (см. `README.md`)
 - `config.example.json` — безопасный пример настроек без производственных путей
 - `README.md` — установка, примеры и ограничения публичной версии
-- `gear_xls/config/users.json` — учётные записи пользователей web-редактора (bcrypt-хэши паролей)
-- `gear_xls/scripts/set_password.py` — CLI-утилита для обновления паролей в `users.json`
+- `gear_xls/config/users.json` — учётные записи редактора (bcrypt-хэши); `gear_xls/scripts/set_password.py` — смена пароля
+- `gear_xls/config/server.json` — адрес и порт Flask
+- `logs/flask_server.log` — лог Flask (ротация в полночь, 30 дней)
