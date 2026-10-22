@@ -47,6 +47,8 @@ group_schedules/
 teacher_schedules/
 visualiser/enhanced_schedule_visualization.html
 visualiserTV/enhanced_schedule_visualization*.html
+visualiser/schedule_snapshot.json
+visualiserTV/schedule_snapshot.json
 visualiserTV/SoftColors/
 *.pdf
 *.xlsx

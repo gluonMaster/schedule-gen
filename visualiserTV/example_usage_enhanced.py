@@ -40,6 +40,10 @@ def _parse_args():
         choices=LESSON_TYPE_CHOICES,
         help="Filter lessons by type (default: group)",
     )
+    parser.add_argument(
+        "--input-json",
+        help="Database snapshot of gear_xls.publication instead of --input",
+    )
     return parser.parse_args()
 
 
@@ -49,9 +53,11 @@ if __name__ == "__main__":
 
     excel_file = os.path.normpath(args.input)
     pdf_file = os.path.normpath(args.output)
+    input_json = os.path.normpath(args.input_json) if args.input_json else None
+    source_file = input_json or excel_file
 
-    if not os.path.exists(excel_file):
-        print(f"Error: input file not found: {excel_file}")
+    if not os.path.exists(source_file):
+        print(f"Error: input file not found: {source_file}")
         sys.exit(1)
 
     try:
@@ -60,9 +66,10 @@ if __name__ == "__main__":
             pdf_file,
             export_html=False,
             lesson_type_filter=args.lesson_type,
+            input_json=input_json,
         )
         print("TV schedule visualization generated successfully.")
-        print(f"Input: {excel_file}")
+        print(f"Input: {source_file}")
         print(f"Output PDF: {pdf_file}")
         print(f"Lesson type filter: {args.lesson_type}")
     except Exception as exc:

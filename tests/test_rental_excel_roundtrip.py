@@ -22,6 +22,7 @@ from gear_xls.services.schedule_pipeline import (
 )
 from reader import ScheduleReader
 from output_utils import export_to_excel, SCHEDULE_COLUMNS
+from modul1_boundary import write_planning_boundary
 
 SYNC = dict(format_version=1, source_base_revision='base-old', source_individual_revision='', snapshot_scope='full')
 
@@ -40,28 +41,6 @@ def records():
         {**common, 'block_id': '', 'room': '1.06', 'subject': 'Math', 'lesson_type': 'group',
          'students': '1A', 'teacher': 'Teacher'},
     ]
-
-
-def write_planning_boundary(schedule_path, planning_path):
-    """Fixture with the cells VBA must produce; deliberately not a VBA execution claim."""
-    source = openpyxl.load_workbook(schedule_path)
-    target = openpyxl.Workbook()
-    planning = target.active
-    planning.title = 'Plannung'
-    metadata = target.create_sheet('__service_metadata')
-    metadata.append(['section_index', 'column_letter', 'lesson_type', 'trial_dates_json', *RECORD_COLUMNS])
-    for index, row in enumerate(source['Schedule'].iter_rows(min_row=2, values_only=True)):
-        first = 2 + index * 14
-        for offset, value in {0: row[0], 1: row[1], 2: row[2], 3: 'V' + row[3],
-                              7: row[4], 8: row[8], 9: row[5], 10: row[6]}.items():
-            planning.cell(first + offset, 2, value)
-        if row[9] == 'rental':
-            planning.cell(first + 11, 2, row[7])
-        metadata.append([index, 'B', row[9], row[10], *row[11:]])
-    write_sync_metadata(target, read_sync_metadata(source))
-    target.save(planning_path)
-    source.close()
-    target.close()
 
 
 def assert_activities(activities):

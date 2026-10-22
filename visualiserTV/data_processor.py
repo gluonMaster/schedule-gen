@@ -59,6 +59,10 @@ _COLUMN_ORDER = [
     'trial_dates_json',
 ]
 
+# Снимок базы для публикации (gear_xls.publication): записи в форме листа Schedule.
+SNAPSHOT_FORMAT = 'schedgen.publication_snapshot'
+SNAPSHOT_COLUMNS = _COLUMN_ORDER + ['rental_dates_json', 'block_id']
+
 
 def _normalize_columns(df):
     rename_map = {}
@@ -114,8 +118,30 @@ def load_data(excel_file_path):
     """
     # Загружаем данные с листа Schedule
     df = pd.read_excel(excel_file_path, sheet_name='Schedule', keep_default_na=False, dtype={'block_id': str})
-    df = _normalize_columns(df)
-    
+    return _normalize_frame(_normalize_columns(df))
+
+
+def load_snapshot(json_path):
+    """
+    Загружает записи снимка базы (gear_xls.publication) вместо листа Schedule.
+    Нормализация та же, что у load_data. Аудитории в снимке хранятся без префикса
+    здания, поэтому process_schedule_data вызывается с strip_room_prefix=False.
+
+    Args:
+        json_path (str): Путь к JSON-снимку
+
+    Returns:
+        pandas.DataFrame: Датафрейм с данными расписания
+    """
+    with open(json_path, encoding='utf-8') as source:
+        snapshot = json.load(source)
+    if not isinstance(snapshot, dict) or snapshot.get('format') != SNAPSHOT_FORMAT:
+        raise ValueError(f"{json_path}: это не снимок публикации ({SNAPSHOT_FORMAT})")
+    return _normalize_frame(pd.DataFrame(snapshot['records'], columns=SNAPSHOT_COLUMNS))
+
+
+def _normalize_frame(df):
+    """Общая нормализация load_data и load_snapshot: столбцы, типы занятий, время."""
     # Проверяем структуру данных
     required_columns = [
         'subject', 'group', 'teacher', 'room', 'building', 
@@ -188,12 +214,14 @@ def filter_final_visualization_days(df):
     return df[df['day'].isin(PUBLIC_SCHEDULE_DAYS)].reset_index(drop=True)
 
 
-def process_schedule_data(df):
+def process_schedule_data(df, strip_room_prefix=True):
     """
     Обрабатывает данные расписания, группируя их по дням недели
     
     Args:
         df (pandas.DataFrame): Датафрейм с данными расписания
+        strip_room_prefix (bool): Снять первую букву аудитории (префикс здания от Modul1);
+            False для снимка базы, где префикса нет (K.07 остаётся K.07)
         
     Returns:
         tuple: (список дней недели, словарь с расписанием по дням)
@@ -224,7 +252,7 @@ def process_schedule_data(df):
         for _, row in day_schedule.iterrows():
             # очищаем номер кабинета от символа-здания (первая буква в названии кабинета):
             original_room = row['room']
-            if isinstance(original_room, str) and original_room and original_room[0].isalpha():
+            if strip_room_prefix and isinstance(original_room, str) and original_room and original_room[0].isalpha():
                 cleaned_room = original_room[1:]
             else:
                 cleaned_room = original_room

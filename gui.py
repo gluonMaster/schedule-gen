@@ -3,6 +3,7 @@ from tkinter import ttk
 
 # Импорт модулей из gui_services
 from gui_services import UIBuilder, FileManager, ProcessManager, AppActions, Logger
+from gui_services.publication_actions import PublicationActions
 
 
 class ApplicationInterface:
@@ -21,6 +22,7 @@ class ApplicationInterface:
         # Инициализация сервисов (без logger пока)
         self.process_manager = ProcessManager()
         self.app_actions = AppActions(self.process_manager)  # Без log_callback
+        self.publication_actions = PublicationActions(self.app_actions)
 
         # Информационная панель
         info_frame = UIBuilder.create_info_frame(main_frame)
@@ -146,24 +148,24 @@ class ApplicationInterface:
 
         lesson_type_combo.bind('<<ComboboxSelected>>', _on_lesson_type_changed)
 
-        # Кнопки 4: Визуализация
+        # Кнопки 4: Визуализация (предпросмотр из базы, без копирования в OneDrive)
         UIBuilder.create_triple_button_row(
             buttons_frame,
-            "4. Запустить визуализатор", self.app_actions.run_visualiser,
+            "4. Предпросмотр из базы", self.publication_actions.preview,
             "4.1. Открыть PDF-визуализацию", self.app_actions.open_pdf_visualization,
             "4.2. Открыть HTML-визуализацию", self.app_actions.open_html_visualization
         )
 
-        # Кнопки 7: Работа с новыми предпочтениями
+        # Кнопки 7: новые предпочтения и публикация из базы
         UIBuilder.create_double_button_row(
             buttons_frame,
             "7.0. Создать и открыть новые предпочтения", self.app_actions.open_newpref,
-            "7. Учесть изменения", self.app_actions.run_scheduler_newpref
+            "7. Опубликовать из базы", self.publication_actions.publish
         )
 
         UIBuilder.create_single_button(
             buttons_frame,
-            "8. Запустить TV-визуализатор", self.app_actions.run_tv_visualiser
+            "8. TV-визуализатор из базы", self.publication_actions.run_tv
         )
 
 

@@ -52,7 +52,22 @@ def sorted_catalog(catalog):
     return {key: sorted(values, key=natural_key) for key, values in catalog.items()}
 
 
-def snapshot(state):
+def publication_view(mark, data_version, role):
+    """The last publication for the admin, None for other roles: when, by whom and whether
+    the data changed after it (published_at None: nothing was published from the database)."""
+    if role != "admin":
+        return None
+    if not mark:
+        return {"published_at": None, "published_by": None, "data_version": None, "changes_after": False}
+    return {
+        "published_at": mark["published_at"],
+        "published_by": mark["published_by"],
+        "data_version": mark["data_version"],
+        "changes_after": data_version > mark["data_version"],
+    }
+
+
+def snapshot(state, role=None):
     """The answer of GET /api/schedule (without "ok") for one read of the database."""
     today = local_today()
     return {
@@ -63,5 +78,5 @@ def snapshot(state):
         "conflicts": schedule_conflicts.find_conflicts(state["lessons"], today),
         "catalog": sorted_catalog(state["catalog"]),
         "server_date": today.isoformat(),
-        "last_publication": None,
+        "last_publication": publication_view(state["last_publication"], state["data_version"], role),
     }

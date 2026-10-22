@@ -87,6 +87,15 @@ body.schedgen-nav-active .schedule-container {
     color: #ffe082;
 }
 
+.nav-publication {
+    color: #d4d7de;
+    font-size: 13px;
+}
+
+.nav-publication.stale {
+    color: #ffe082;
+}
+
 .nav-lock-actions {
     display: flex;
     align-items: center;

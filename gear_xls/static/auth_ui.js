@@ -122,6 +122,7 @@
     var statusPanel;
     var statusText;
     var statusActions;
+    var publicationLine;
     var searchSlot;
     var form;
     var logoutButton;
@@ -156,6 +157,11 @@
     statusPanel.appendChild(statusText);
     statusPanel.appendChild(statusActions);
     editorTools.appendChild(statusPanel);
+    // The admin's line about the last publication (filled by lesson_edit.js).
+    publicationLine = createElement("span", "nav-publication");
+    publicationLine.id = "schedgen-nav-publication";
+    publicationLine.style.display = "none";
+    editorTools.appendChild(publicationLine);
     editorTools.appendChild(searchSlot);
     nav.appendChild(createElement("span", "nav-brand", "Kolibri SchedGen"));
     nav.appendChild(createLink("/schedule", "Расписание"));
@@ -220,6 +226,19 @@
 
     panel.style.display =
       status.textContent || actions.childElementCount ? "flex" : "none";
+    syncShellOffsets();
+  }
+
+  // One line about the last publication; empty text hides it. stale: data changed after it.
+  function setNavPublication(text, stale) {
+    var line = document.getElementById("schedgen-nav-publication");
+
+    if (!line) {
+      return;
+    }
+    line.textContent = text || "";
+    line.classList.toggle("stale", !!stale);
+    line.style.display = text ? "" : "none";
     syncShellOffsets();
   }
 
@@ -603,6 +622,7 @@
     },
     setEditMode: setEditMode,
     setNavEditorState: setNavEditorState,
+    setNavPublication: setNavPublication,
     getSearchSlot: getSearchSlot,
     syncShellOffsets: syncShellOffsets,
   };

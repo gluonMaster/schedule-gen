@@ -160,6 +160,25 @@
     });
   }
 
+  // The admin's line about the last publication from the database (GUI button 7).
+  function renderPublicationLine(publication) {
+    var auth = authUi();
+    var text;
+
+    if (!auth || typeof auth.setNavPublication !== "function") return;
+    if (!publication) {
+      auth.setNavPublication("", false);
+      return;
+    }
+    if (!publication.published_at) {
+      auth.setNavPublication("Публикаций из базы ещё не было", true);
+      return;
+    }
+    text = "Опубликовано: " + formatWhen(publication.published_at) + ", " + (publication.published_by || "—");
+    text += publication.changes_after ? " · после неё есть изменения" : " · изменений после неё нет";
+    auth.setNavPublication(text, publication.changes_after);
+  }
+
   // The mode lives in this browser only; the feed tells the others.
   function toggleEditMode() {
     var auth = authUi();
@@ -553,6 +572,10 @@
     });
     document.addEventListener("schedgen:edit-mode-change", function () {
       renderEditorLine(store().getPresence());
+    });
+    renderPublicationLine(store().getPublication());
+    document.addEventListener("schedgen:publication", function (event) {
+      renderPublicationLine(event.detail ? event.detail.publication : null);
     });
     document.addEventListener("schedgen:before-reload", closeOpenDialogs);
     document.addEventListener("schedgen:columns-removed", noticeRemovedColumns);

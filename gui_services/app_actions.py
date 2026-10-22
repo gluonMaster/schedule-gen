@@ -4,7 +4,6 @@ import glob
 import threading
 import time
 import json
-import shutil
 import tkinter as tk
 from tkinter import messagebox
 from .file_manager import FileManager
@@ -324,56 +323,6 @@ class AppActions:
         except Exception as e:
             self.log_action(f"Ошибка при сохранении конфигурации: {e}")
     
-    def _copy_visualization_files(self):
-        """Копирует файлы визуализации в указанный каталог из конфигурации"""
-        try:
-            config = self._load_config()
-            
-            if not config.get("auto_copy_enabled", True):
-                self.log_action("Автоматическое копирование отключено в конфигурации")
-                return
-            
-            destination_path = config.get("copy_destination_path", "")
-            
-            if not destination_path:
-                self.log_action("Путь для копирования не задан в конфигурации")
-                return
-            
-            # Проверяем, существует ли каталог назначения
-            if not os.path.exists(destination_path):
-                self.log_action(f"Каталог назначения не существует: {destination_path}")
-                return
-            
-            # Определяем исходные файлы для копирования
-            visualiser_dir = FileManager.get_file_path(self.program_directory, "visualiser")
-            files_to_copy = [
-                ("enhanced_schedule_visualization.html", "enhanced_schedule_visualization.html"),
-                ("enhanced_schedule_visualization.pdf", "enhanced_schedule_visualization.pdf")
-            ]
-            
-            copied_files = []
-            for source_file, dest_file in files_to_copy:
-                source_path = os.path.join(visualiser_dir, source_file)
-                dest_path = os.path.join(destination_path, dest_file)
-                
-                if os.path.exists(source_path):
-                    try:
-                        shutil.copy2(source_path, dest_path)
-                        copied_files.append(dest_file)
-                        self.log_action(f"Файл скопирован: {dest_file}")
-                    except Exception as e:
-                        self.log_action(f"Ошибка при копировании файла {source_file}: {e}")
-                else:
-                    self.log_action(f"Исходный файл не найден: {source_path}")
-            
-            if copied_files:
-                self.log_action(f"Успешно скопировано файлов: {len(copied_files)} в {destination_path}")
-            else:
-                self.log_action("Не удалось скопировать ни одного файла")
-                
-        except Exception as e:
-            self.log_action(f"Ошибка при копировании файлов визуализации: {e}")
-
     def get_program_directory(self):
         """Возвращает текущий рабочий каталог"""
         return self.program_directory
@@ -511,99 +460,6 @@ class AppActions:
 
         threading.Thread(target=run_in_thread, daemon=True).start()
     
-    def run_visualiser(self):
-        """Обработчик для кнопки 4: Запуск визуализатора"""
-        if not self._check_directory():
-            return
-        
-        self.log_action("Запуск визуализатора...")
-        
-        def run_in_thread():
-            if not self._run_visualiser_command():
-                self._show_error(
-                    "Ошибка визуализатора",
-                    "Визуализатор завершился с ошибкой. Подробности отображены в логе.",
-                )
-                return
-
-            self.log_action("Копирование файлов визуализации после запуска кнопки 4...")
-            self._copy_visualization_files()
-        
-        threading.Thread(target=run_in_thread, daemon=True).start()
-
-    def _run_visualiser_command(self):
-        """Запускает визуализатор и ждет завершения процесса."""
-        visualiser_dir = FileManager.get_file_path(self.program_directory, "visualiser")
-        commands = [f"python -X utf8 -u example_usage_enhanced.py --lesson-type {self.lesson_type_filter}"]
-
-        visualiser_process, reader_thread = self.process_manager.execute_command_capture(
-            commands, visualiser_dir, self.log_action
-        )
-
-        if not visualiser_process:
-            self.log_action("Не удалось запустить визуализатор")
-            return False
-
-        visualiser_process.wait()
-        if reader_thread:
-            reader_thread.join(timeout=10)
-
-        returncode = visualiser_process.returncode
-        if returncode == 0:
-            self.log_action("Визуализатор завершен")
-            return True
-
-        self.log_action(f"ОШИБКА: визуализатор завершился с кодом {returncode}")
-        return False
-
-    def run_tv_visualiser(self):
-        """Starts the TV visualizer without copying output artifacts."""
-        if not self._check_directory():
-            return
-
-        self.log_action("Starting TV visualizer...")
-
-        def run_in_thread():
-            if not self._run_tv_visualiser_command():
-                self._show_error(
-                    "TV visualizer error",
-                    "TV visualizer finished with an error. Details are shown in the log.",
-                )
-                return
-
-            output_path = FileManager.get_file_path(
-                self.program_directory,
-                "visualiserTV",
-                "enhanced_schedule_visualization_tv.pdf",
-            )
-            self.log_action(f"TV visualizer finished: {output_path}")
-
-        threading.Thread(target=run_in_thread, daemon=True).start()
-
-    def _run_tv_visualiser_command(self):
-        """Runs the TV visualizer and waits for completion."""
-        visualiser_tv_dir = FileManager.get_file_path(self.program_directory, "visualiserTV")
-        commands = ["python -X utf8 -u example_usage_enhanced.py"]
-
-        tv_process, reader_thread = self.process_manager.execute_command_capture(
-            commands, visualiser_tv_dir, self.log_action
-        )
-
-        if not tv_process:
-            self.log_action("Failed to start TV visualizer")
-            return False
-
-        tv_process.wait()
-        if reader_thread:
-            reader_thread.join(timeout=10)
-
-        returncode = tv_process.returncode
-        if returncode == 0:
-            return True
-
-        self.log_action(f"ERROR: TV visualizer finished with code {returncode}")
-        return False
-    
     def open_pdf_visualization(self):
         """Обработчик для кнопки 4.1: Открытие PDF-визуализации"""
         if not self._check_directory():
@@ -708,107 +564,6 @@ class AppActions:
         # Запускаем в отдельном потоке, чтобы не блокировать интерфейс
         threading.Thread(target=process_in_thread, daemon=True).start()
     
-    def run_scheduler_newpref(self):
-        """Обработчик для кнопки 7: Создание newpref.xlsx и запуск планировщика"""
-        if not self._check_directory():
-            return
-
-        self.log_action("Начинаем процесс создания newpref.xlsx и запуска планировщика...")
-
-        def process_in_thread():
-            try:
-                # Выполняем общую последовательность шагов а, б, в
-                newpref_path = self._create_newpref_from_latest_excel()
-                if not newpref_path:
-                    return  # Ошибка уже отображена в _create_newpref_from_latest_excel
-
-                # Шаг 4: Запускаем планировщик с newpref.xlsx
-                self.log_action("Шаг 4: Запуск планировщика с newpref.xlsx...")
-
-                commands = [
-                    "python -X utf8 -u main_sch.py xlsx_initial/newpref.xlsx --time-limit 300 --verbose --time-interval 5"
-                ]
-
-                # Запоминаем mtime выходного файла до запуска (страховочная проверка)
-                output_xlsx = FileManager.get_file_path(
-                    self.program_directory, "visualiser", "optimized_schedule.xlsx"
-                )
-                mtime_before = os.path.getmtime(output_xlsx) if os.path.exists(output_xlsx) else None
-
-                # Запускаем планировщик с перехватом вывода
-                self.log_action("Ожидание завершения планировщика...")
-                scheduler_process, reader_thread = self.process_manager.execute_command_capture(
-                    commands, self.program_directory, self.log_action
-                )
-
-                if scheduler_process:
-                    scheduler_process.wait()
-                if reader_thread:
-                    reader_thread.join(timeout=10)
-
-                # --- Проверка результата ---
-                returncode = scheduler_process.returncode if scheduler_process else 1
-                mtime_after = os.path.getmtime(output_xlsx) if os.path.exists(output_xlsx) else None
-                output_updated = (mtime_after is not None) and (mtime_after != mtime_before)
-
-                scheduler_ok = (returncode == 0) and output_updated
-
-                if not scheduler_ok:
-                    if returncode != 0:
-                        reason = (
-                            "Планировщик завершился с ошибкой (INFEASIBLE / MODEL_INVALID / timeout / исключение).\n\n"
-                            "Расписание содержит логические конфликты, которые нельзя разрешить автоматически:\n"
-                            "— один преподаватель запланирован в двух местах одновременно,\n"
-                            "— одна аудитория занята несколькими занятиями одновременно, или\n"
-                            "— группа имеет пересекающиеся занятия.\n\n"
-                            "Откройте веб-редактор, исправьте конфликты и повторите попытку.\n"
-                            "Подробная диагностика отображена в панели логов выше."
-                        )
-                    else:
-                        reason = (
-                            "Планировщик завершился, но файл optimized_schedule.xlsx не был обновлён.\n"
-                            "Возможно, решение не найдено в пределах лимита времени или произошла ошибка.\n"
-                            "Подробности — в панели логов выше."
-                        )
-                    self.log_action(f"ОШИБКА: Оптимизация не удалась (returncode={returncode}). Pipeline прерван.")
-                    messagebox.showerror(
-                        "Ошибка оптимизации — изменения не применены",
-                        reason
-                    )
-                    return
-
-                self.log_action("Планировщик завершен успешно. Запускаем дополнительные действия...")
-
-                # Дополнительные действия после завершения планировщика
-
-                # Шаг 5: Запуск визуализатора
-                self.log_action("Шаг 5: Запуск визуализатора...")
-                if not self._run_visualiser_command():
-                    self._show_error(
-                        "Ошибка визуализатора",
-                        "Визуализатор завершился с ошибкой. Копирование файлов не выполнено.",
-                    )
-                    return
-
-                # Шаг 6: Копирование файлов визуализации
-                self.log_action("Шаг 6: Копирование файлов визуализации...")
-                self._copy_visualization_files()
-
-                self.log_action("Весь процесс успешно завершен!")
-                messagebox.showinfo(
-                    "Успех",
-                    "Файл newpref.xlsx создан, планировщик выполнен, визуализация обновлена.\n\n"
-                    "Веб-редактор (gear_xls) не обновляется автоматически — "
-                    "запустите его отдельно через соответствующую кнопку, если нужна актуальная версия."
-                )
-
-            except Exception as e:
-                self.log_action(f"Ошибка в процессе создания newpref.xlsx и запуска планировщика: {e}")
-                messagebox.showerror("Ошибка", f"Произошла ошибка: {e}")
-
-        # Запускаем в отдельном потоке, чтобы не блокировать интерфейс
-        threading.Thread(target=process_in_thread, daemon=True).start()
-
     def _check_directory(self):
         """Проверка установки рабочего каталога"""
         if not self.program_directory:

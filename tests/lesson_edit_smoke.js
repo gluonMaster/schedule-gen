@@ -15,6 +15,7 @@ const { el, document, listeners, skeleton, CustomEvent, MutationObserver } = cre
 const villa = skeleton('Villa', { Mo: ['1.01', '2.05'], Di: ['1.01'], Mi: ['2.05'] }, ROWS, DAYS);
 skeleton('Kolibri', { Mo: ['0.3'] }, ROWS, DAYS);
 for (const day of DAYS) el('button', { class: 'toggle-day-button', 'data-day': day }, document.body);
+const publicationLine = el('span', { id: 'schedgen-nav-publication' }, document.body); // a slot of the navigation
 
 const timers = [];
 const requests = [];
@@ -115,9 +116,26 @@ async function run() {
     assert.equal(store.getLessons().length, lessons.length);
 
     // Display names come with the feed.
-    answers.push(feed({ presence: [{ login: 'editor_one', display_name: 'Erika Muster', role: 'editor', editing: true }] }));
+    const presence = [{ login: 'editor_one', display_name: 'Erika Muster', role: 'editor', editing: true }];
+    answers.push(feed({ presence }));
     await store.pollNow(); await flush();
     assert.equal(lastRequest().url, '/api/changes?since=5&epoch=1&editing=1');
+
+    // --- The admin's line about the last publication comes with every feed answer ----------
+    assert.equal(publicationLine.style.display, 'none', 'no mark in the snapshot: no line');
+    answers.push(feed({ presence, last_publication: { published_at: null, published_by: null, data_version: null, changes_after: false } }));
+    await store.pollNow(); await flush();
+    assert.equal(publicationLine.textContent, 'Публикаций из базы ещё не было');
+    const published = { published_at: '2026-10-22T12:55:00Z', published_by: 'admin_one', data_version: 6, changes_after: false };
+    answers.push(feed({ presence, last_publication: published }));
+    await store.pollNow(); await flush();
+    assert.match(publicationLine.textContent, /^Опубликовано: 22\.10 \d\d:55, admin_one · изменений после неё нет$/);
+    assert.equal(publicationLine.classList.contains('stale'), false);
+    answers.push(feed({ presence, last_publication: { ...published, changes_after: true } }));
+    await store.pollNow(); await flush();
+    assert.match(publicationLine.textContent, /· после неё есть изменения$/);
+    assert.equal(publicationLine.classList.contains('stale'), true);
+    assert.notEqual(publicationLine.style.display, 'none');
 
     // --- Gestures: success, 409, 404 -----------------------------------------------------
     // A move sends only the changed fields and keeps the duration.

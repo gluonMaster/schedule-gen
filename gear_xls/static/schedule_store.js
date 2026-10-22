@@ -20,6 +20,8 @@
     columns: [],
     conflicts: [],
     presence: [],
+    // The admin's mark of the last publication (null for other roles).
+    publication: null,
     ready: false,
   };
   var pollTimer = 0;
@@ -248,7 +250,13 @@
       if (!listed[columnKey(column)]) render.dropColumn(column.building, column.day, column.room);
     });
     applyCatalog(snapshot.catalog);
+    applyPublication(snapshot.last_publication);
     refreshLayout();
+  }
+
+  function applyPublication(publication) {
+    state.publication = publication || null;
+    emit("schedgen:publication", { publication: state.publication });
   }
 
   function loadSnapshot() {
@@ -280,6 +288,8 @@
 
     state.presence = feed.presence || [];
     emit("schedgen:presence", { presence: state.presence.slice() });
+    // A publication changes no data: its mark comes with every answer of the feed.
+    if ("last_publication" in feed) applyPublication(feed.last_publication);
     if (feed.reload_required) {
       return reloadData();
     }
@@ -636,6 +646,9 @@
     },
     getPresence: function () {
       return state.presence.slice();
+    },
+    getPublication: function () {
+      return state.publication;
     },
     pollNow: pollNow,
     reloadData: reloadData,

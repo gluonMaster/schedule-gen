@@ -152,7 +152,7 @@ def make_daily_backup():
 def get_schedule():
     with _db() as conn:
         state = repository.read_state(conn)
-    return jsonify({"ok": True, **schedule_view.snapshot(state)})
+    return jsonify({"ok": True, **schedule_view.snapshot(state, current_user()["role"])})
 
 
 @bp.route("/api/changes")
@@ -170,6 +170,9 @@ def get_changes():
         "ok": True, "epoch": feed["epoch"], "data_version": feed["data_version"], "reload_required": False,
         "lessons": [], "deleted_ids": [], "deleted_columns": [], "columns": None, "catalog": None,
         "conflicts": None, "presence": presence.active(),
+        # A publication changes no data, so the admin gets its mark with every answer.
+        "last_publication": schedule_view.publication_view(
+            feed["last_publication"], feed["data_version"], user["role"]),
     }
     if feed["epoch"] != epoch or since > feed["data_version"]:
         payload["reload_required"] = True

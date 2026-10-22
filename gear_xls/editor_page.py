@@ -115,7 +115,7 @@ def schedule_page(user):
     """Response of /schedule: the page of one consistent read of the database."""
     try:
         with open_db(get_database_path()) as conn:
-            snapshot = schedule_view.snapshot(repository.read_state(conn))
+            snapshot = schedule_view.snapshot(repository.read_state(conn), user["role"])
     except (StorageError, sqlite3.OperationalError) as exc:
         logger.error("Schedule page unavailable: %s", exc)
         return make_response(UNAVAILABLE_PAGE, 503)

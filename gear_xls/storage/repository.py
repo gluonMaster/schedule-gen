@@ -6,7 +6,8 @@ inside that transaction and append one change_log row per changed entity. The AP
 passes the lesson types the author's role may touch (allowed_types); they are checked
 for the stored record and for its new state inside the same transaction. Roles and
 HTTP mapping belong to the API layer. prepare_dataset and dataset_counts are helpers
-of the mass replacement (replace_dataset) without a transaction of their own.
+of the mass replacement (replace_dataset) without a transaction of their own. The mark
+of the last publication lives in meta and is no change of the data (no journal row).
 """
 import json
 import uuid
@@ -27,6 +28,7 @@ VALIDATION = "VALIDATION"
 COLUMN_CHANGED = "COLUMN_CHANGED"
 FORBIDDEN = "FORBIDDEN"
 SYSTEM_AUTHOR = "system"
+LAST_PUBLICATION = "last_publication"
 
 _LESSON_COLUMNS = LESSON_FIELDS + ("trial_dates", "rental_dates", "metadata", "version")
 _INSERT_LESSON = (
@@ -127,11 +129,13 @@ def _state(conn):
         "columns": [dict(row) for row in conn.execute(
             "SELECT building, day, room FROM room_columns ORDER BY building, day, room")],
         "catalog": _select_catalog(conn),
+        "last_publication": get_meta(conn, LAST_PUBLICATION),
     }
 
 
 def read_state(conn):
-    """Lessons, explicit columns, catalogs, epoch and data_version from one snapshot."""
+    """Lessons, explicit columns, catalogs, epoch, data_version and the mark of the last
+    publication from one snapshot."""
     with read_transaction(conn):
         return _state(conn)
 
@@ -162,6 +166,7 @@ def _changes(conn, since_seq):
         "deleted_columns": list(deleted_columns.values()),
         "columns_changed": any(row["entity"] == "column" for row in entities),
         "catalog_changed": any(row["entity"] == "catalog" for row in entities),
+        "last_publication": get_meta(conn, LAST_PUBLICATION),
     }
 
 
@@ -284,6 +289,12 @@ def prune_expired_trials(conn, *, today=None, author=SYSTEM_AUTHOR, min_interval
             _log(conn, author, "delete", "lesson", record["id"], lesson_type="trial", before=record)
         set_meta(conn, "last_trial_cleanup_at", utc_now())
         return WriteResult(value=[record["id"] for record in expired], data_version=_data_version(conn))
+
+
+def mark_publication(conn, mark):
+    """Store the mark of the last publication ({published_at, published_by, data_version, ...})."""
+    with write_transaction(conn):
+        set_meta(conn, LAST_PUBLICATION, mark)
 
 
 # --- Columns -----------------------------------------------------------------

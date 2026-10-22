@@ -16,12 +16,12 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
 # Импортируем модули проекта
-from data_processor import load_data, process_schedule_data, filter_by_lesson_type
+from data_processor import load_data, load_snapshot, process_schedule_data, filter_by_lesson_type
 from enhanced_layout_manager import EnhancedScheduleLayout
 from enhanced_export_manager import EnhancedExportManager
 
 
-def main(excel_file_path, output_pdf_path, export_html=False, lesson_type_filter='group'):
+def main(excel_file_path, output_pdf_path, export_html=False, lesson_type_filter='group', input_json=None):
     """
     Основная функция для генерации PDF с расписанием и HTML-экспорта
     
@@ -29,15 +29,19 @@ def main(excel_file_path, output_pdf_path, export_html=False, lesson_type_filter
         excel_file_path (str): Путь к Excel-файлу с расписанием
         output_pdf_path (str): Путь для сохранения PDF-файла
         export_html (bool): Экспортировать в HTML формат
+        input_json (str): Снимок базы (gear_xls.publication) вместо Excel-файла
     """
-    print(f"Загрузка данных из {excel_file_path}...")
-    
-    # Загружаем данные из Excel-файла
-    df = load_data(excel_file_path)
+    if input_json:
+        print(f"Загрузка снимка базы из {input_json}...")
+        df = load_snapshot(input_json)
+    else:
+        print(f"Загрузка данных из {excel_file_path}...")
+        # Загружаем данные из Excel-файла
+        df = load_data(excel_file_path)
     df = filter_by_lesson_type(df, lesson_type_filter)
     
-    # Обрабатываем данные расписания
-    days_of_week, schedule_by_day = process_schedule_data(df)
+    # Обрабатываем данные расписания; у снимка базы аудитории без префикса здания
+    days_of_week, schedule_by_day = process_schedule_data(df, strip_room_prefix=not input_json)
     
     print(f"Дни недели в расписании: {', '.join(days_of_week)}")
     print(f"Всего занятий: {sum(len(schedule_by_day[day]) for day in days_of_week)}")
