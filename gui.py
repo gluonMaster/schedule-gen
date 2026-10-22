@@ -3,6 +3,7 @@ from tkinter import ttk
 
 # Импорт модулей из gui_services
 from gui_services import UIBuilder, FileManager, ProcessManager, AppActions, Logger
+from gui_services.preference_actions import PreferenceActions
 from gui_services.publication_actions import PublicationActions
 
 
@@ -23,6 +24,7 @@ class ApplicationInterface:
         self.process_manager = ProcessManager()
         self.app_actions = AppActions(self.process_manager)  # Без log_callback
         self.publication_actions = PublicationActions(self.app_actions)
+        self.preference_actions = PreferenceActions(self.app_actions)
 
         # Информационная панель
         info_frame = UIBuilder.create_info_frame(main_frame)
@@ -105,10 +107,10 @@ class ApplicationInterface:
             "2.1. Открыть оптимизированное расписание", self.app_actions.open_optimized_schedule
         )
 
-        # Кнопки 3: Веб-приложение
+        # Кнопки 3: результат оптимизации в базу и веб-приложение
         UIBuilder.create_triple_button_row(
             buttons_frame,
-            "3. Создать веб-приложение", self.app_actions.run_gear_xls,
+            "3. Загрузить результат оптимизации в базу", self.preference_actions.load_result,
             "3.1. Запустить сервер", self.app_actions.run_flask_server,
             "3.2. Открыть веб-приложение", self.app_actions.open_web_app
         )
@@ -159,7 +161,7 @@ class ApplicationInterface:
         # Кнопки 7: новые предпочтения и публикация из базы
         UIBuilder.create_double_button_row(
             buttons_frame,
-            "7.0. Создать и открыть новые предпочтения", self.app_actions.open_newpref,
+            "7.0. Новые предпочтения из базы", self.preference_actions.create_newpref,
             "7. Опубликовать из базы", self.publication_actions.publish
         )
 

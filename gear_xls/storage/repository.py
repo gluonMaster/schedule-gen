@@ -5,8 +5,8 @@ runs exactly one transaction. Writes compare the epoch and the record version
 inside that transaction and append one change_log row per changed entity. The API
 passes the lesson types the author's role may touch (allowed_types); they are checked
 for the stored record and for its new state inside the same transaction. Roles and
-HTTP mapping belong to the API layer. prepare_dataset and dataset_counts are helpers
-of the mass replacement (replace_dataset) without a transaction of their own. The mark
+HTTP mapping belong to the API layer. prepare_dataset, dataset_counts (the mass
+replacement) and layer_revision are helpers without a transaction of their own. The mark
 of the last publication lives in meta and is no change of the data (no journal row).
 """
 import json
@@ -29,6 +29,8 @@ COLUMN_CHANGED = "COLUMN_CHANGED"
 FORBIDDEN = "FORBIDDEN"
 SYSTEM_AUTHOR = "system"
 LAST_PUBLICATION = "last_publication"
+# Provenance of an Excel export of this database (layer_revision).
+DB_REVISION_PREFIX = "db:"
 
 _LESSON_COLUMNS = LESSON_FIELDS + ("trial_dates", "rental_dates", "metadata", "version")
 _INSERT_LESSON = (
@@ -138,6 +140,26 @@ def read_state(conn):
     publication from one snapshot."""
     with read_transaction(conn):
         return _state(conn)
+
+
+def layer_revision(conn, lesson_types):
+    """"db:<epoch>:<seq>" of the lessons of these types: the epoch and the last journal row
+    that changed one of them (0 if none). No transaction of its own: it belongs to the
+    snapshot of the caller (the Excel export, the provenance check of a replacement)."""
+    kinds = sorted(lesson_types)
+    seq = conn.execute(
+        f"SELECT MAX(seq) FROM change_log WHERE entity = 'lesson' AND lesson_type IN ({', '.join('?' * len(kinds))})",
+        kinds).fetchone()[0] or 0
+    return f"{DB_REVISION_PREFIX}{_epoch(conn)}:{seq}"
+
+
+def read_export_state(conn):
+    """read_state plus the revisions of the group and the managed lessons of the same snapshot."""
+    with read_transaction(conn):
+        state = _state(conn)
+        state["group_revision"] = layer_revision(conn, {"group"})
+        state["managed_revision"] = layer_revision(conn, lesson_rules.MANAGED_TYPES)
+        return state
 
 
 def get_lesson(conn, lesson_id):

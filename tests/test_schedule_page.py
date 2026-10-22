@@ -10,7 +10,7 @@ import pytest
 from conftest import NEXT_DATE, ROOT, lesson
 from gear_xls import editor_page, runtime_paths
 
-REMOVED_SCRIPTS = ("lock_ui", "base_sync_ui", "conflict_detector", "export_to_excel")
+REMOVED_SCRIPTS = ("lock_ui.js", "base_sync_ui.js", "conflict_detector.js", "export_to_excel.js")
 # Editing changes the page only through the server: no DOM-only drag, create or delete paths.
 REMOVED_CODE = ("DragDropService", "initDragAndDrop", "createNewBlock", "initDeleteBlocksObserver",
                 "lock_version", "expected_individual_revision", "/api/blocks", "SchedGenLockUI", "/api/restore/")
@@ -98,6 +98,11 @@ def test_page_connects_only_current_scripts_with_content_versions(page_api):
     for name in REMOVED_CODE:
         assert name not in served_code, name
     assert 'id="menuItemAddColumn" onclick="openAddColumnDialog()"' in html
+    # Server operations of the admin; the former DOM-only new schedule is gone.
+    assert 'id="menuItemNewSchedule" onclick="handleNewSchedule()"' in html
+    assert '<button id="exportToExcel" onclick="exportScheduleToExcel()">' in html
+    assert "fetch('/api/schedule/new'" in html and "fetch('/export_to_excel'" in html
+    assert "_buildFullTable" not in html and "BUILDING_ROOMS" not in html
 
     # A changed file gets a new URL on the next page.
     auth_ui = os.path.join(runtime_paths.get_static_dir(), "auth_ui.js")

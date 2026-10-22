@@ -11,25 +11,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from gear_xls import excel_exporter
-from gear_xls import integration
 from gear_xls import rooms_routes
-from gear_xls import schedule_structure
-from gear_xls.services import schedule_pipeline
-
-
-def _trial_block(day="So", trial_dates=None):
-    return {
-        "building": "Villa",
-        "day": day,
-        "room": "1.01",
-        "subject": "Trial",
-        "teacher": "Teacher",
-        "students": "Student",
-        "start_time": "10:00",
-        "end_time": "11:00",
-        "lesson_type": "trial",
-        "trial_dates": trial_dates if trial_dates is not None else ["2026-05-24"],
-    }
 
 
 def _regular_block(day="So", lesson_type="individual"):
@@ -74,101 +56,6 @@ def test_excel_export_validation_rejects_non_trial_sunday():
         excel_exporter.validate_schedule_data_for_export([_regular_block(lesson_type="group")])
 
     assert excinfo.value.code == "SUNDAY_REGULAR_FORBIDDEN"
-
-
-def test_schedule_structure_binds_empty_sunday_column_to_building_room():
-    buildings = schedule_structure.build_schedule_structure(
-        {
-            "a1": {
-                "building": "Villa",
-                "day": "Mo",
-                "room": "1.02",
-                "room_display": "1.02",
-                "subject": "Deutsch",
-                "teacher": "Teacher",
-                "students": "Group",
-                "start_time": "10:00",
-                "end_time": "11:00",
-            }
-        }
-    )
-
-    villa = buildings["Villa"]
-    assert villa["_default_room"] == "1.02"
-    assert villa["_rooms"]["So"] == ["1.02"]
-    assert villa["_max_cols"]["So"] == 1
-
-
-def test_pipeline_strips_non_group_blocks_from_generated_html():
-    html = """
-    <div class='activity-block lesson-type-group' data-lesson-type='group'>G</div>
-    <div class='activity-block lesson-type-trial' data-lesson-type='trial'>T</div>
-    <div class='activity-block lesson-type-nachhilfe' data-lesson-type='nachhilfe'>N</div>
-    """
-
-    stripped, removed = schedule_pipeline.strip_non_group_activity_blocks_from_html(html)
-
-    assert removed == 2
-    assert "data-lesson-type='group'" in stripped
-    assert "data-lesson-type='trial'" not in stripped
-    assert "lesson-type-nachhilfe" not in stripped
-
-
-def test_pipeline_collects_trial_blocks_for_individual_state():
-    buildings = schedule_structure.build_schedule_structure(
-        {
-            "group-1": {
-                "building": "Villa",
-                "day": "Mo",
-                "room": "1.01",
-                "room_display": "1.01",
-                "subject": "Deutsch",
-                "teacher": "Teacher",
-                "students": "Group",
-                "start_time": "10:00",
-                "end_time": "11:00",
-            },
-            "trial-1": {
-                "building": "Kolibri",
-                "day": "So",
-                "room": "2.1",
-                "room_display": "2.1",
-                "subject": "Trial",
-                "teacher": "Teacher",
-                "students": "Student",
-                "start_time": "09:00",
-                "end_time": "10:00",
-                "lesson_type": "trial",
-                "trial_dates": ["2026-05-24"],
-            },
-        }
-    )
-
-    blocks = schedule_pipeline.collect_individual_blocks_from_buildings(buildings)
-
-    assert len(blocks) == 1
-    assert blocks[0]["id"] == "trial-1"
-    assert blocks[0]["lesson_type"] == "trial"
-    assert blocks[0]["day"] == "So"
-    assert blocks[0]["building"] == "Kolibri"
-    assert blocks[0]["room"] == "2.1"
-    assert blocks[0]["start_time"] == "09:00"
-    assert blocks[0]["trial_dates"] == ["2026-05-24"]
-
-
-def test_reset_web_editor_state_initializes_individual_blocks(tmp_path, monkeypatch):
-    block = {"id": "trial-1", **_trial_block()}
-
-    monkeypatch.setattr(integration, "get_schedule_state_dir", lambda: str(tmp_path))
-
-    integration.reset_web_editor_state([block])
-
-    base_state = json.loads((tmp_path / "base_schedule.json").read_text(encoding="utf-8"))
-    individual_state = json.loads((tmp_path / "individual_lessons.json").read_text(encoding="utf-8"))
-
-    assert base_state["blocks"] == []
-    assert individual_state["blocks"] == [block]
-    assert individual_state["last_modified"]
 
 
 def test_rooms_page_exposes_sunday_day_filter():

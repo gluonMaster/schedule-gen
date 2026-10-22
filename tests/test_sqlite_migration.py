@@ -15,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from gear_xls.generators.html_block_generator import HTMLBlockGenerator  # noqa: E402
+from gear_xls.day_constants import PUBLIC_SCHEDULE_DAY_SET  # noqa: E402
 from gear_xls.lesson_rules import normalize_color  # noqa: E402
 from gear_xls.scripts import migrate_to_sqlite as migration  # noqa: E402
 from gear_xls.storage import db, repository  # noqa: E402
@@ -59,17 +59,29 @@ COLUMNS = {"Villa": [("Mo", "1.03"), ("Mo", "2.09"), ("Di", "K.08"), ("Fr", "1.0
 SPISKI = {"disciplins.txt": "Kunst\nkunst\n\nRussisch\n", "groups.txt": "3D\n", "teachers.txt": "Mustermann Jörg\n",
           "kabinets_Villa.txt": "K.07\n1.03\n", "kabinets_Kolibri.txt": "3.1\n"}
 
+# Blocks of GROUPS + [HTML_ONLY_GROUP] as the former generator (HTMLBlockGenerator, removed in
+# phase 07) wrote them into schedule.html; the server's page has this form until the migration.
+LEGACY_BLOCKS = (
+    "<div class='activity-block activity-day-Mo lesson-type-group' data-day='Mo' data-col-index='0' "
+    "data-building='Villa' data-room='2.09' data-lesson-type='group' data-start-time='16:00' data-end-time='17:30' "
+    "data-start-row='84' data-row-span='18' style='top:1347.0px; left:80px; width:100px; height:274.25px; "
+    "background-color:rgb(85, 250, 194); color:#000000; text-shadow:0 0 1px rgba(255, 255, 255, 0.5);'>"
+    "<strong>Russisch</strong><br>Muster Anna<br>3D<br>2.09<br>16:00-17:30</div>",
+    "<div class='activity-block activity-day-Sa lesson-type-group' data-day='Sa' data-col-index='0' "
+    "data-building='Kolibri' data-room='3.1' data-lesson-type='group' data-start-time='10:05' data-end-time='11:35' "
+    "data-start-row='13' data-row-span='18' style='top:246.5px; left:80px; width:100px; height:274.25px; "
+    "background-color:#77ddff; color:#000000; text-shadow:0 0 1px rgba(255, 255, 255, 0.5);'>"
+    "<strong>Kunst</strong><br><br>Kunst Sa<br>3.1<br>10:05-11:35</div>",
+    "<div class='activity-block activity-day-Fr lesson-type-group' data-day='Fr' data-col-index='0' "
+    "data-building='Villa' data-room='1.06' data-lesson-type='group' data-start-time='15:45' data-end-time='17:15' "
+    "data-start-row='81' data-row-span='18' style='top:1300.5px; left:80px; width:100px; height:274.25px; "
+    "background-color:#aabbcc; color:#000000; text-shadow:0 0 1px rgba(255, 255, 255, 0.5);'>"
+    "<strong>Tanz</strong><br>Beispiel Lena<br>Tanz Fr<br>1.06<br>15:45-17:15</div>",
+)
 
-def _minutes(text):
-    hours, minutes = text.split(":")
-    return int(hours) * 60 + int(minutes)
 
-
-def page_html(groups):
-    blocks = "\n".join(
-        HTMLBlockGenerator()._generate_single_block(
-            dict(group, start=_minutes(group["start_time"]), end=_minutes(group["end_time"]), col=0), 0, 540)
-        for group in groups)
+def page_html():
+    blocks = "\n".join(LEGACY_BLOCKS)
     containers = []
     for building, columns in COLUMNS.items():
         headers = "".join(f'<th class="day-{day}" data-day="{day}" data-col="{index}" data-room="{room}">'
@@ -94,7 +106,7 @@ def write_project(root, *, published=True, managed_blocks=None, groups=None, loc
     (state_dir / "lock.json").write_text(json.dumps(lock or {"holder": None, "version": 3}), encoding="utf-8")
     if restore is not None:
         (state_dir / "restore_status.json").write_text(json.dumps(restore), encoding="utf-8")
-    html = page_html(GROUPS + [HTML_ONLY_GROUP])
+    html = page_html()
     (root / "gear_xls" / "html_output" / "schedule.html").write_text(html, encoding="utf-8")
     for name, text in SPISKI.items():
         (root / "spiski" / name).write_text(text, encoding="utf-8")
@@ -169,12 +181,13 @@ def test_published_base_apply_report_and_reverse_export(tmp_path):
         map(json.dumps, map(group_fields, GROUPS)))
     assert (out / "spiski/disciplins.txt").read_text(encoding="utf-8") == "Kunst\nRussisch\n"
 
-    # The rollback files pass the editor checks (state_manager validated with the same rules).
-    from gear_xls import base_schedule_manager, lesson_rules
+    # The rollback files pass the checks of the former editor (the same rules).
+    from gear_xls import lesson_rules
     for block in individual["blocks"]:
         assert lesson_rules.validate_lesson(dict(block)) is None
-    for index, block in enumerate(base["blocks"]):
-        base_schedule_manager._validate_public_base_block(block, index)
+    for block in base["blocks"]:
+        assert lesson_rules.managed_origin_marker(block) is None and block["day"] in PUBLIC_SCHEDULE_DAY_SET
+        assert lesson_rules.validate_lesson(dict(block, lesson_type="group")) is None
 
 
 def test_unpublished_base_takes_group_lessons_from_html(tmp_path):

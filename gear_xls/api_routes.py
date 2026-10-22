@@ -37,7 +37,6 @@ _STATUS = {
     repository.EPOCH_CHANGED: 409,
     repository.COLUMN_CHANGED: 409,
 }
-UNAVAILABLE_UNTIL_EXCEL = "Экспорт в Excel временно недоступен: редактор переводится на базу данных."
 
 
 def _db():
@@ -334,14 +333,6 @@ def add_spiski_item_options():
     response.headers.add("Access-Control-Allow-Headers", "Content-Type")
     response.headers.add("Access-Control-Allow-Methods", "POST, OPTIONS")
     return response
-
-
-# --- Temporarily unavailable: Excel export (phase 07) ------------------------------------
-
-@bp.route("/export_to_excel", methods=["POST"])
-@login_required
-def export_to_excel():
-    return _error("TEMPORARILY_UNAVAILABLE", UNAVAILABLE_UNTIL_EXCEL, 503)
 
 
 # --- Database errors of any route -----------------------------------------------------

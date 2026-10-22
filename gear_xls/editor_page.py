@@ -94,7 +94,6 @@ def render_page(snapshot, user):
     html = _coordinator.render_document(
         building_structure(snapshot["columns"], grid_start, grid_end),
         spiski_data=snapshot["catalog"],
-        include_blocks=False,
     )
     head = (
         "<script>\n"

@@ -13,15 +13,14 @@ from pathlib import Path
 import pytest
 
 from conftest import API_TODAY, lesson
+from former_path import optimize_schedule_workbook
 from gear_xls import excel_exporter, publication
 from gear_xls.storage import repository
 from gear_xls.storage.db import get_meta, open_db
-from modul1_boundary import write_planning_boundary
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_OUTPUTS = publication.OUTPUTS["visualiser"]
 SYNC = dict(format_version=1, source_base_revision='', source_individual_revision='', snapshot_scope='full')
-SOLVER_LIMIT_SECONDS = 5  # as in the existing solver tests
 FOOTER = re.compile(r'Создано: \d\d\.\d\d\.\d{4} \d\d:\d\d')
 PARITY_DB_ENV = "SCHEDGEN_PARITY_DB"
 
@@ -278,9 +277,6 @@ def catalog_ids(html):
 
 def assert_parity(snapshot, tmp_path):
     pytest.importorskip("ortools.sat.python.cp_model", reason="Real OR-Tools unavailable; no solver substitute")
-    from output_utils import export_to_excel
-    from reader import ScheduleReader
-    from scheduler_base import ScheduleOptimizer
     from visualiser import data_processor
 
     assert snapshot.conflicts == []
@@ -290,12 +286,8 @@ def assert_parity(snapshot, tmp_path):
     # Both paths get the records in the snapshot order (the browser export had the page order).
     excel_exporter.create_excel_from_html_data([export_record(item) for item in snapshot.lessons],
                                                str(legacy / "Schedule.xlsx"), sync_metadata=SYNC)
-    write_planning_boundary(legacy / "Schedule.xlsx", legacy / "newpref.xlsx")
-    reader = ScheduleReader(str(legacy / "newpref.xlsx"))
-    optimizer = ScheduleOptimizer(reader.read_excel(), time_interval=5, sync_metadata=reader.sync_metadata)
-    assert optimizer.solve(time_limit_seconds=SOLVER_LIMIT_SECONDS)
-    assert export_to_excel(optimizer, str(legacy / "optimized_schedule.xlsx"))
-    old = data_processor.process_schedule_data(data_processor.load_data(legacy / "optimized_schedule.xlsx"))
+    optimized = optimize_schedule_workbook(legacy / "Schedule.xlsx", legacy)
+    old = data_processor.process_schedule_data(data_processor.load_data(optimized))
     publication.write_snapshot(snapshot.data, str(current / publication.SNAPSHOT_FILE))
     new = data_processor.process_schedule_data(data_processor.load_snapshot(current / publication.SNAPSHOT_FILE),
                                                strip_room_prefix=False)

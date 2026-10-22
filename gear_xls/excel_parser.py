@@ -11,6 +11,7 @@ import pandas as pd
 import openpyxl
 from datetime import datetime
 from typing import Dict, Any
+from gear_xls.room_name_utils import normalize_room_name
 from gear_xls.schedule_exchange import (
     ScheduleExchangeError, RECORD_COLUMNS, read_sync_metadata,
     normalize_exchange_record, check_unique_block_ids,
@@ -221,15 +222,19 @@ def extract_time_from_cell(cell):
 def process_room_name(room, building):
     """
     Обрабатывает название кабинета и извлекает информацию о здании.
-    
+
     В новом формате названия кабинетов имеют вид "VK.07" или "K2.3", где:
     - Первые символы могут указывать на здание (V для Villa, K для Kolibri)
     - После них следует название кабинета
-    
+
+    Если здание указано в своей колонке (вывод оптимизатора, выгрузка редактора),
+    оно сохраняется, а снимается только его собственный префикс: в выгрузке
+    редактора кабинет Villa "K.07" остаётся "K.07", а не становится Kolibri ".07".
+
     Args:
         room (str): Название кабинета
         building (str): Исходное название здания
-        
+
     Returns:
         dict: Словарь с информацией о кабинете
     """
@@ -239,7 +244,14 @@ def process_room_name(room, building):
             "display_name": room,
             "building": building
         }
-    
+    room = str(room)
+    if building:
+        return {
+            "full_name": room,
+            "display_name": normalize_room_name(room, building),
+            "building": building
+        }
+
     # Словарь сопоставлений префиксов кабинетов и зданий
     building_mappings = {
         "V": "Villa",

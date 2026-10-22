@@ -203,10 +203,6 @@ def get_backup_dir(project_root: str | None = None) -> str:
     return os.path.join(get_gear_xls_dir(project_root), "backups")
 
 
-def get_html_output_dir(project_root: str | None = None) -> str:
-    return os.path.join(get_gear_xls_dir(project_root), "html_output")
-
-
 def get_excel_exports_dir(project_root: str | None = None) -> str:
     return os.path.join(get_gear_xls_dir(project_root), "excel_exports")
 
@@ -231,20 +227,8 @@ def get_secret_key_path(project_root: str | None = None) -> str:
     return os.path.join(get_config_dir(project_root), "secret_key.txt")
 
 
-def get_base_schedule_path(project_root: str | None = None) -> str:
-    return os.path.join(get_schedule_state_dir(project_root), "base_schedule.json")
-
-
-def get_individual_lessons_path(project_root: str | None = None) -> str:
-    return os.path.join(get_schedule_state_dir(project_root), "individual_lessons.json")
-
-
 def get_database_path(project_root: str | None = None) -> str:
     return os.path.join(get_schedule_state_dir(project_root), DATABASE_FILENAME)
-
-
-def get_schedule_html_path(project_root: str | None = None) -> str:
-    return os.path.join(get_html_output_dir(project_root), "schedule.html")
 
 
 def get_server_log_path(project_root: str | None = None) -> str:

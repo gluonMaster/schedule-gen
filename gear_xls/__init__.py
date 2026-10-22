@@ -1,14 +1,9 @@
 """
 Пакет генератора расписания занятий.
 
-Модули:
-- main - главный модуль программы с GUI
-- excel_parser - модуль для обработки Excel-файлов с расписанием
-- schedule_structure - модуль для формирования структуры расписания
-- html_generator - модуль для создания HTML-версии расписания
-- html_styles - модуль с CSS-стилями для HTML-версии
-- html_javascript - модуль с JavaScript-кодом для HTML-версии
-- utils - вспомогательные функции
+Веб-редактор на базе SQLite (storage/, api_routes, editor_page), публикация из базы
+(publication) и Excel как инструмент: экспорт базы (excel_db_export, excel_exporter),
+загрузка результата оптимизации (excel_db_import, excel_parser).
 """
 
 __version__ = '1.1.0'

@@ -237,15 +237,13 @@ def test_schedule_payload_and_columns_of_empty_days(schedule_api):
     assert len(columns) == 8 + 7  # Villa: two rooms on Mo, the first room on 6 other days
 
 
-def test_removed_and_temporarily_unavailable_routes(schedule_api):
+def test_removed_routes(schedule_api):
     admin_one = schedule_api.client("admin_one", "admin")
     for method, url in [("post", "/api/lock/acquire"), ("get", "/api/lock/status"), ("delete", "/api/lock"),
                         ("get", "/api/status"), ("post", "/api/schedule/publish"), ("post", "/api/blocks"),
                         ("put", "/api/blocks/some-id"), ("get", "/api/individual_lessons"),
                         ("get", "/api/restore/status"), ("post", "/api/restore/status/clear")]:
         assert getattr(admin_one, method)(url, json={}).status_code == 404, url
-    response = admin_one.post("/export_to_excel", json={})
-    assert response.status_code == 503 and "временно недоступ" in response.json["error"]
     anonymous = schedule_api.app.test_client()
     response = anonymous.get("/api/changes?since=0&epoch=1")
     assert response.status_code == 401 and response.json["code"] == "UNAUTHORIZED"

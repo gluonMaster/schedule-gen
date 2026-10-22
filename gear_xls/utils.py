@@ -15,31 +15,12 @@ PROJECT_ROOT = os.path.dirname(THIS_DIR)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from gear_xls.runtime_paths import get_html_output_dir
-
 # Настройка логирования
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger('utils')
-
-
-def create_output_directories():
-    """
-    Создает директории для выходных файлов, если они не существуют.
-    
-    Returns:
-        dict: Словарь с путями к директориям
-    """
-    output_dirs = {
-        "html": get_html_output_dir(),
-    }
-    
-    for dir_name, dir_path in output_dirs.items():
-        os.makedirs(dir_path, exist_ok=True)
-        
-    return output_dirs
 
 
 # ========================================

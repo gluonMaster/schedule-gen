@@ -4,8 +4,9 @@
 Модуль с маршрутами для веб-сервера Flask.
 
 Данные расписания отдаёт и меняет JSON API на базе SQLite (gear_xls.api_routes),
-страницу редактора строит gear_xls.editor_page; здесь — вход, страницы, статика,
-проверки запросов и запуск сервера.
+страницу редактора строит gear_xls.editor_page, экспорт в Excel и «Новое расписание» —
+gear_xls.schedule_admin_routes; здесь — вход, страницы, статика, проверки запросов и
+запуск сервера.
 """
 
 import logging
@@ -46,7 +47,9 @@ from gear_xls.runtime_paths import (
     set_project_root_env,
 )
 
-from gear_xls import api_routes, backup_routes, editor_page, presence, rooms_report, rooms_routes
+from gear_xls import (
+    api_routes, backup_routes, editor_page, presence, rooms_report, rooms_routes, schedule_admin_routes,
+)
 from gear_xls.auth import authenticate, current_user, get_or_create_secret_key, login_required
 
 
@@ -152,6 +155,7 @@ rooms_routes.configure(login_required, current_user, rooms_report, ROOMS_PAGE_TE
 app.register_blueprint(rooms_routes.bp)
 app.register_blueprint(api_routes.bp)
 app.register_blueprint(backup_routes.bp)
+app.register_blueprint(schedule_admin_routes.bp)
 
 
 @app.route("/js_modules/<path:filename>")

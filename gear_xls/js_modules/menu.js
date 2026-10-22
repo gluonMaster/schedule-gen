@@ -1,10 +1,4 @@
-// Полный набор кабинетов для каждого здания
-var BUILDING_ROOMS = {
-    'Villa': ['K.06', 'K.07', 'K.08', 'K.11', '0.05', '0.06', '0.08',
-              '1.03', '1.05', '1.06', '1.09', '2.03', '2.04', '2.05', '2.07', '2.09'],
-    'Kolibri': ['0.3', '2.2', '2.3', '2.4', '2.5', '2.6', '2.7']
-};
-
+// Колонки аудиторий нового расписания задаёт сервер (gear_xls/group_replacement.DEFAULT_ROOMS).
 var MENU_DAYS = Array.isArray(window.daysOrder)
     ? window.daysOrder.slice()
     : ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -28,14 +22,11 @@ function canAddColumn() {
     return ['admin', 'editor', 'organizer'].indexOf(currentMenuRole()) !== -1;
 }
 
+// «Создать новое расписание» и «Экспорт в Excel» показывает только админу static/auth_ui.js.
 function _syncStructureMenuVisibility() {
     var addColItem = document.getElementById('menuItemAddColumn');
     if (addColItem) {
         addColItem.style.display = canAddColumn() ? '' : 'none';
-    }
-    var newSchedItem = document.getElementById('menuItemNewSchedule');
-    if (newSchedItem) {
-        newSchedItem.style.display = canManageScheduleStructure() ? '' : 'none';
     }
 }
 
@@ -118,7 +109,9 @@ function handleNewSchedule() {
         return;
     }
     showMenuConfirmModal(
-        'Вы уверены, что хотите создать новое расписание? Все текущие данные будут удалены.',
+        'Создать новое расписание? Все групповые занятия будут удалены, колонки аудиторий станут ' +
+        'стандартными. Индивидуальные, Nachhilfe, пробные занятия и аренда сохранятся. ' +
+        'Прежнее состояние сохранится в страховочной копии.',
         function() {
             _doCreateNewSchedule();
         }
@@ -190,15 +183,12 @@ function openAddColumnDialog(prefillBuilding, prefillDay) {
 }
 
 function _buildAddColumnDialogHTML(prefillBuilding, prefillDay) {
-    // Build available buildings from DOM (schedule-container), fall back to BUILDING_ROOMS keys.
+    // Build available buildings from DOM (schedule-container), fall back to Villa and Kolibri.
     var buildingMap = {};
     document.querySelectorAll('.schedule-container').forEach(function(c) {
         var b = c.getAttribute('data-building');
         if (b) buildingMap[b] = true;
     });
-    if (Object.keys(buildingMap).length === 0 && BUILDING_ROOMS) {
-        Object.keys(BUILDING_ROOMS).forEach(function(b) { buildingMap[b] = true; });
-    }
 
     var buildings = Object.keys(buildingMap);
     if (prefillBuilding && buildings.indexOf(prefillBuilding) === -1) {
@@ -327,157 +317,89 @@ function _closeAddColumnDialog(overlay) {
     }
 }
 
-// === Core schedule creation logic ===
+// === Server operations of the admin: new schedule and Excel export ===
+function _menuNotice(message, kind) {
+    var store = window.SchedGenStore;
+    if (store && typeof store.showNotice === 'function') {
+        store.showNotice(message, kind, 10000);
+    } else {
+        alert(message);
+    }
+}
+
+// A refusal of the server as an Error with its Russian text; a network error has none.
+function _serverFailure(response, fallback) {
+    if (response.status === 401) {
+        return Promise.resolve(Object.assign(new Error('Сессия истекла. Нужно войти снова.'), { fromServer: true }));
+    }
+    return response.json().catch(function() { return {}; }).then(function(data) {
+        return Object.assign(new Error(data.error || fallback), { fromServer: true });
+    });
+}
+
+// The server deletes every group lesson in one transaction with a safety backup and sets
+// the default room columns; managed lessons stay. The new epoch makes every open page,
+// this one included, reload the data.
 function _doCreateNewSchedule() {
-    // Step 1: Remove all activity blocks from all containers
-    document.querySelectorAll('.schedule-container .activity-block').forEach(function(b) {
-        b.parentNode.removeChild(b);
-    });
-
-    // Step 2: Capture current grid row count before removing tables (keeps bounds consistent)
-    var anyTable = document.querySelector('.schedule-container .schedule-grid');
-    var rowCount = anyTable ? anyTable.querySelectorAll('tbody tr').length : null;
-
-    // Step 3: Remove existing schedule-grid tables from all containers
-    document.querySelectorAll('.schedule-container .schedule-grid').forEach(function(t) {
-        t.parentNode.removeChild(t);
-    });
-
-    // Step 4: Rebuild tables for each building
-    var containers = document.querySelectorAll('.schedule-container');
-    containers.forEach(function(container) {
-        var building = container.getAttribute('data-building');
-        var rooms = BUILDING_ROOMS[building];
-        if (!rooms) {
-            console.warn('Нет конфигурации кабинетов для здания:', building);
+    fetch('/api/schedule/new', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ confirm: true })
+    }).then(function(response) {
+        if (!response.ok) {
+            return _serverFailure(response, 'Новое расписание не создано.').then(function(error) { throw error; });
+        }
+        return response.json();
+    }).then(function(answer) {
+        var safetyId = (answer.safety_backup && answer.safety_backup.id) || '';
+        var message = 'Создано новое расписание: удалено групповых занятий — ' + answer.removed_group_lessons +
+            '. Прежнее состояние сохранено в страховочной копии ' + safetyId + '.';
+        var store = window.SchedGenStore;
+        if (!store) {
+            window.location.reload();
             return;
         }
-
-        var table = _buildFullTable(building, rooms, rowCount);
-        container.appendChild(table);
-    });
-
-    // Step 6: Finalize
-    if (typeof updateActivityPositions === 'function') {
-        updateActivityPositions();
-    }
-
-    // Step 7: Reset day visibility to "all days visible"
-    document.querySelectorAll('.toggle-day-button.active').forEach(function(btn) {
-        btn.classList.remove('active');
-    });
-    MENU_DAYS.forEach(function(day) {
-        document.querySelectorAll('th.day-' + day + ', td.day-' + day).forEach(function(cell) {
-            cell.style.display = '';
+        Promise.resolve(store.reloadData()).then(function() {
+            _menuNotice(message, 'success');
         });
+    }).catch(function(error) {
+        _menuNotice(error.fromServer ? error.message : 'Нет связи с сервером: новое расписание не создано.', 'error');
     });
-
-    _showNotification('Создано новое пустое расписание');
 }
 
-// === Table builder ===
-function _buildFullTable(building, rooms, rowCount) {
-    var gStart = (typeof gridStart !== 'undefined') ? gridStart : 540;   // 09:00
-    var tInterval = (typeof timeInterval !== 'undefined') ? timeInterval : 5;
-    var cellH = (typeof gridCellHeight !== 'undefined') ? gridCellHeight : 15;
-    var dcw = (typeof dayCellWidth !== 'undefined') ? dayCellWidth : 100;
-    var tcw = 80;
-
-    // Prefer the rowCount derived from the old table to preserve actual gridEnd.
-    var rowsCount = rowCount;
-    if (!rowsCount || rowsCount <= 0) {
-        var gEnd = 1200; // 20:00 fallback
-        rowsCount = Math.floor((gEnd - gStart) / tInterval) + 1; // inclusive end
-    }
-
-    var table = document.createElement('table');
-    table.className = 'schedule-grid';
-
-    var thead = document.createElement('thead');
-    var headRow = document.createElement('tr');
-
-    var timeTh = document.createElement('th');
-    timeTh.className = 'time-cell';
-    timeTh.textContent = 'Время';
-    timeTh.style.width = tcw + 'px';
-    headRow.appendChild(timeTh);
-
-    MENU_DAYS.forEach(function(day) {
-        for (var col = 0; col < rooms.length; col++) {
-            var th = document.createElement('th');
-            th.className = 'day-' + day;
-            th.setAttribute('data-day', day);
-            th.setAttribute('data-col', col);
-            th.setAttribute('data-room', rooms[col]);
-            th.innerHTML = day + '<br>' + rooms[col];
-            th.style.width = dcw + 'px';
-            headRow.appendChild(th);
+// The server builds the workbook from the database (the format of the former export) and
+// keeps it in gear_xls/excel_exports; the page only downloads it.
+function exportScheduleToExcel() {
+    if (!canManageScheduleStructure()) return;
+    var button = document.getElementById('exportToExcel');
+    if (button) button.disabled = true;
+    fetch('/export_to_excel', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' }
+    }).then(function(response) {
+        if (!response.ok) {
+            return _serverFailure(response, 'Экспорт в Excel не выполнен.').then(function(error) { throw error; });
         }
-    });
-
-    thead.appendChild(headRow);
-
-    var tbody = document.createElement('tbody');
-    var timeStep = Math.max(1, Math.floor(15 / tInterval));
-
-    for (var r = 0; r < rowsCount; r++) {
-        var tr = document.createElement('tr');
-
-        var timeTd = document.createElement('td');
-        timeTd.className = 'time-cell';
-        timeTd.setAttribute('data-row', r);
-        timeTd.setAttribute('data-col', 'time');
-        timeTd.textContent = (r % timeStep === 0) ? _formatTime(gStart + r * tInterval) : '';
-        timeTd.style.height = cellH + 'px';
-        tr.appendChild(timeTd);
-
-        MENU_DAYS.forEach(function(day) {
-            for (var col = 0; col < rooms.length; col++) {
-                var td = document.createElement('td');
-                td.className = 'day-' + day;
-                td.setAttribute('data-row', r);
-                td.setAttribute('data-col', col);
-                td.style.height = cellH + 'px';
-                tr.appendChild(td);
-            }
+        var disposition = response.headers.get('Content-Disposition') || '';
+        var match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+        var name = match ? decodeURIComponent(match[1]) : 'schedule_export.xlsx';
+        return response.blob().then(function(blob) {
+            var link = document.createElement('a');
+            link.href = window.URL.createObjectURL(blob);
+            link.download = name;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(link.href);
+            _menuNotice('Расписание выгружено из базы в Excel: ' + name, 'success');
         });
-
-        tbody.appendChild(tr);
-    }
-
-    table.appendChild(thead);
-    table.appendChild(tbody);
-    return table;
-}
-
-function _formatTime(minutes) {
-    var h = Math.floor(minutes / 60);
-    var m = minutes % 60;
-    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
-}
-
-// === Notification helper ===
-function _showNotification(message) {
-    var note = document.createElement('div');
-    note.textContent = message;
-    note.style.cssText = [
-        'position:fixed',
-        'bottom:30px',
-        'left:50%',
-        'transform:translateX(-50%)',
-        'background:#333',
-        'color:#fff',
-        'padding:12px 24px',
-        'border-radius:6px',
-        'z-index:10200',
-        'font-size:14px',
-        'box-shadow:0 4px 12px rgba(0,0,0,0.25)'
-    ].join(';');
-
-    document.body.appendChild(note);
-    setTimeout(function() {
-        if (note.parentNode) note.parentNode.removeChild(note);
-    }, 3000);
+    }).catch(function(error) {
+        _menuNotice(error.fromServer ? error.message : 'Нет связи с сервером: экспорт в Excel не выполнен.', 'error');
+    }).then(function() {
+        if (button) button.disabled = false;
+    });
 }
 
 // === Initialization ===
@@ -566,4 +488,5 @@ window.initMenu = initMenu;
 window.toggleMenu = toggleMenu;
 window.closeMenu = closeMenu;
 window.handleNewSchedule = handleNewSchedule;
+window.exportScheduleToExcel = exportScheduleToExcel;
 window.openAddColumnDialog = openAddColumnDialog;

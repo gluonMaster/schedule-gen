@@ -83,7 +83,9 @@ class HTMLStructureGenerator:
     
     def generate_control_panel(self):
         """
-        Генерирует панель управления: меню («Добавить колонку», фильтр типов занятий) и кнопки дней.
+        Генерирует панель управления: меню («Создать новое расписание», «Добавить колонку»,
+        фильтр типов занятий), кнопки дней и «Экспорт в Excel». Видимость по ролям и режиму
+        правки задаёт static/auth_ui.js.
 
         Returns:
             list: Список строк HTML для панели управления
@@ -94,14 +96,16 @@ class HTMLStructureGenerator:
             '<div class="sticky-buttons">',
             '<button id="menuButton" onclick="toggleMenu()">&#9776; Меню</button>',
             '<div id="menuDropdown">',
+            '  <div class="menu-item" id="menuItemNewSchedule" onclick="handleNewSchedule()">Создать новое расписание</div>',
             '  <div class="menu-item" id="menuItemAddColumn" onclick="openAddColumnDialog()">Добавить колонку</div>',
             '</div>',
         ]
-        
+
         # Кнопки показа/скрытия дней
         for day in days_order:
             panel_parts.append(f'<button class="toggle-day-button" data-day="{day}" onclick="toggleDay(this, \'{day}\')">+/- {day}</button>')
-        
+
+        panel_parts.append('<button id="exportToExcel" onclick="exportScheduleToExcel()">Экспорт в Excel</button>')
         panel_parts.append('</div>')
         
         logger.debug("Сгенерирована панель управления с кнопками")

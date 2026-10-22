@@ -12,10 +12,7 @@
       ".col-add-btn",
       ".col-delete-btn",
     ],
-    organizer: [
-      "#exportToExcel",
-      "#menuItemNewSchedule",
-    ],
+    organizer: ["#exportToExcel"],
     editor: ["#exportToExcel"],
   };
 
@@ -27,6 +24,9 @@
     ".col-add-btn",
     ".col-delete-btn",
   ];
+
+  // Shown to the admin in edit mode only; applied after the lists above.
+  var ADMIN_EDIT_SELECTORS = ["#menuItemNewSchedule"];
 
   var isEditMode = false;
 
@@ -357,6 +357,7 @@
       EDIT_SELECTORS,
       role === "viewer" || (isEditableRole(role) && !isEditMode)
     );
+    toggleSelectors(ADMIN_EDIT_SELECTORS, role !== "admin" || !isEditMode);
 
     document.body.classList.toggle(
       "schedgen-readonly",

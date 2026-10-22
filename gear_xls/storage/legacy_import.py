@@ -18,14 +18,7 @@ from gear_xls.day_constants import WEB_EDITOR_DAY_SET
 from gear_xls.html_block_parser import iter_activity_blocks, parse_room_columns
 from gear_xls.lesson_type_utils import is_legacy_rental_subject
 from gear_xls.room_name_utils import normalize_room_name
-from gear_xls.runtime_paths import (
-    SPISKI_FILE_MAP,
-    get_base_schedule_path,
-    get_individual_lessons_path,
-    get_schedule_html_path,
-    get_schedule_state_dir,
-    get_spiski_dir,
-)
+from gear_xls.runtime_paths import SPISKI_FILE_MAP, get_gear_xls_dir, get_schedule_state_dir, get_spiski_dir
 from gear_xls.storage.records import DATE_FIELDS, DERIVED_FIELDS, LESSON_FIELDS, prepare_lesson
 from gear_xls.storage.schema import CATALOG_KEYS
 
@@ -36,13 +29,14 @@ _DATA_FIELDS = frozenset(LESSON_FIELDS) | frozenset(DATE_FIELDS)
 
 def source_paths(source_root):
     root = os.path.abspath(source_root)
+    state_dir = get_schedule_state_dir(root)
+    # The former editor files; the modules that wrote them are gone.
     paths = {
-        "base_schedule": get_base_schedule_path(root),
-        "individual_lessons": get_individual_lessons_path(root),
-        "schedule_html": get_schedule_html_path(root),
-        # Files of the former global edit lock and restore status; their modules are gone.
-        "lock": os.path.join(get_schedule_state_dir(root), "lock.json"),
-        "restore_status": os.path.join(get_schedule_state_dir(root), "restore_status.json"),
+        "base_schedule": os.path.join(state_dir, "base_schedule.json"),
+        "individual_lessons": os.path.join(state_dir, "individual_lessons.json"),
+        "schedule_html": os.path.join(get_gear_xls_dir(root), "html_output", "schedule.html"),
+        "lock": os.path.join(state_dir, "lock.json"),
+        "restore_status": os.path.join(state_dir, "restore_status.json"),
     }
     for key, filename in SPISKI_FILE_MAP.items():
         paths["spiski:" + key] = os.path.join(get_spiski_dir(root), filename)

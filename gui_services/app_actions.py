@@ -1,6 +1,5 @@
 import os
 import sys
-import glob
 import threading
 import time
 import json
@@ -93,29 +92,6 @@ class AppActions:
             except:
                 return None
     
-    def _find_latest_xlsx_file(self):
-        """Находит самый новый .xlsx файл в каталоге gear_xls/excel_exports/"""
-        if not self.program_directory:
-            return None
-        
-        exports_dir = FileManager.get_file_path(self.program_directory, "gear_xls", "excel_exports")
-        if not os.path.exists(exports_dir):
-            self.log_action(f"Каталог excel_exports не найден: {exports_dir}")
-            return None
-        
-        # Ищем все .xlsx файлы в каталоге
-        xlsx_pattern = os.path.join(exports_dir, "*.xlsx")
-        xlsx_files = glob.glob(xlsx_pattern)
-        
-        if not xlsx_files:
-            self.log_action("В каталоге excel_exports не найдено .xlsx файлов")
-            return None
-        
-        # Находим самый новый файл по времени модификации
-        latest_file = max(xlsx_files, key=os.path.getmtime)
-        self.log_action(f"Найден самый новый .xlsx файл: {os.path.basename(latest_file)}")
-        return latest_file
-    
     def _convert_xlsx_to_xlsm_with_macro(self, xlsx_file):
         """Конвертирует .xlsx в .xlsm и добавляет VBA модуль"""
         try:
@@ -181,47 +157,6 @@ class AppActions:
             self.log_action(f"Ошибка при конвертации: {e}")
             return None
     
-    def _create_newpref_from_latest_excel(self):
-        """Общий метод для создания newpref.xlsx из самого нового Excel файла
-        
-        Returns:
-            str: Путь к созданному newpref.xlsx или None в случае ошибки
-        """
-        try:
-            # Шаг 1: Находим самый новый .xlsx файл
-            self.log_action("Шаг 1: Поиск самого нового .xlsx файла...")
-            latest_xlsx = self._find_latest_xlsx_file()
-            if not latest_xlsx:
-                messagebox.showerror("Ошибка", "Не найдено .xlsx файлов в каталоге gear_xls/excel_exports/")
-                return None
-            
-            # Шаг 2: Конвертируем в .xlsm с VBA модулем
-            self.log_action("Шаг 2: Конвертация в .xlsm с VBA модулем...")
-            xlsm_file = self._convert_xlsx_to_xlsm_with_macro(latest_xlsx)
-            if not xlsm_file:
-                messagebox.showerror("Ошибка", "Не удалось конвертировать файл в .xlsm")
-                return None
-            
-            # Шаг 3: Запускаем макрос CreateSchedulePlanning
-            self.log_action("Шаг 3: Запуск макроса CreateSchedulePlanning...")
-            if not self._run_excel_macro(xlsm_file):
-                messagebox.showerror("Ошибка", "Не удалось выполнить макрос CreateSchedulePlanning")
-                return None
-            
-            # Шаг 4: Проверяем, что создался newpref.xlsx
-            newpref_path = FileManager.get_file_path(self.program_directory, "xlsx_initial", "newpref.xlsx")
-            if not os.path.exists(newpref_path):
-                messagebox.showerror("Ошибка", f"Файл newpref.xlsx не был создан по пути: {newpref_path}")
-                return None
-            
-            self.log_action("Файл newpref.xlsx успешно создан!")
-            return newpref_path
-            
-        except Exception as e:
-            self.log_action(f"Ошибка при создании newpref.xlsx: {e}")
-            messagebox.showerror("Ошибка", f"Произошла ошибка: {e}")
-            return None
-
     def _run_excel_macro(self, xlsm_file, macro_name="CreateSchedulePlanning"):
         """Запускает макрос в Excel файле"""
         try:
@@ -369,22 +304,6 @@ class AppActions:
         file_path = FileManager.get_file_path(self.program_directory, "visualiser", "optimized_schedule.xlsx")
         if FileManager.open_file(file_path, "оптимизированное расписание"):
             self.log_action(f"Открыт файл: {file_path}")
-    
-    def run_gear_xls(self):
-        """Обработчик для кнопки 3: Запуск gear_xls"""
-        if not self._check_directory():
-            return
-        
-        self.log_action("Запуск gear_xls...")
-        
-        gear_dir = FileManager.get_file_path(self.program_directory, "gear_xls")
-        commands = ["python main.py"]
-        
-        def run_in_thread():
-            self.process_manager.terminal_process = self.process_manager.execute_in_terminal(
-                commands, gear_dir)
-        
-        threading.Thread(target=run_in_thread, daemon=True).start()
     
     def run_flask_server(self):
         """Обработчик для кнопки 3.1: Запуск flask-сервера"""
@@ -534,35 +453,6 @@ class AppActions:
         
         if FileManager.open_file(xlsm_path, ".xlsm файл"):
             self.log_action(f"Открыт файл: {xlsm_path}")
-    
-    def open_newpref(self):
-        """Обработчик для кнопки 7.0: Сложная логика создания и открытия newpref.xlsx"""
-        if not self._check_directory():
-            return
-        
-        self.log_action("Начинаем процесс создания newpref.xlsx...")
-        
-        def process_in_thread():
-            try:
-                # Выполняем общую последовательность шагов а, б, в
-                newpref_path = self._create_newpref_from_latest_excel()
-                if not newpref_path:
-                    return  # Ошибка уже отображена в _create_newpref_from_latest_excel
-                
-                # Шаг 5: Открываем созданный файл
-                self.log_action("Шаг 4: Открытие созданного newpref.xlsx...")
-                if FileManager.open_file(newpref_path, "newpref.xlsx"):
-                    self.log_action("Процесс успешно завершен! Файл newpref.xlsx открыт.")
-                    messagebox.showinfo("Успех", "Файл newpref.xlsx успешно создан и открыт!")
-                else:
-                    messagebox.showerror("Ошибка", "Не удалось открыть созданный файл newpref.xlsx")
-                    
-            except Exception as e:
-                self.log_action(f"Ошибка в процессе создания newpref.xlsx: {e}")
-                messagebox.showerror("Ошибка", f"Произошла ошибка: {e}")
-        
-        # Запускаем в отдельном потоке, чтобы не блокировать интерфейс
-        threading.Thread(target=process_in_thread, daemon=True).start()
     
     def _check_directory(self):
         """Проверка установки рабочего каталога"""

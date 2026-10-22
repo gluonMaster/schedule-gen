@@ -1,7 +1,9 @@
-"""Phase 3: actual Python XLSX boundaries; VBA transfer is inspected, not executed."""
+"""Actual Python XLSX boundaries; VBA transfer is inspected, not executed.
+
+Export from and loading into the database: tests/test_excel_db.py.
+"""
 import ast
 import importlib
-import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,14 +13,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from gear_xls import excel_exporter, excel_parser, integration
+from gear_xls import excel_exporter, excel_parser
 from gear_xls.schedule_exchange import (
     RECORD_COLUMNS, ScheduleExchangeError, read_sync_metadata, write_sync_metadata,
-)
-from gear_xls.schedule_structure import build_schedule_structure
-from gear_xls.services.schedule_pipeline import (
-    SchedulePipeline, SchedulePipelineError, collect_individual_blocks_from_buildings,
-    strip_non_group_activity_blocks_from_html,
 )
 from reader import ScheduleReader
 from output_utils import export_to_excel, SCHEDULE_COLUMNS
@@ -56,7 +53,7 @@ def assert_activities(activities):
     assert by_id['00017']['block_metadata']['notes'] == 'Сохранить: ä & <>'
 
 
-def test_python_workbook_boundaries_and_editor_output(tmp_path, monkeypatch):
+def test_python_workbook_boundaries(tmp_path):
     source, planning, optimized = [tmp_path / name for name in ('Schedule.xlsx', 'newpref.xlsx', 'optimized.xlsx')]
     assert excel_exporter.create_excel_from_html_data(records(), source, sync_metadata=SYNC) == source
     book = openpyxl.load_workbook(source)
@@ -91,30 +88,6 @@ def test_python_workbook_boundaries_and_editor_output(tmp_path, monkeypatch):
     assert read_sync_metadata(book) == SYNC
     book.close()
     assert_activities(excel_parser.parse_schedule(optimized))
-
-    html_dir = tmp_path / 'html'
-    html_dir.mkdir()
-    result = SchedulePipeline().process_excel_to_outputs(str(optimized), {'html': str(html_dir)}, spiski_data={})
-    assert result['sync_metadata'] == SYNC
-    assert len(result['individual_blocks']) == 5
-    blocks = {row['id']: row for row in result['individual_blocks']}
-    assert set(blocks) == {'00017', 'room-2', 'dated', 'past', 'trial'}
-    assert blocks['past']['rental_dates'] == ['2026-09-28']
-    assert blocks['00017']['notes'] == 'Сохранить: ä & <>'
-    html = Path(result['html_file']).read_text(encoding='utf-8')
-    assert "data-lesson-type='rental'" not in html
-    assert "data-lesson-type='trial'" not in html
-    assert "data-lesson-type='group'" in html
-    monkeypatch.setattr(integration, 'get_schedule_state_dir', lambda: str(tmp_path / 'state'))
-    # Phase 4 applies a snapshot only to the state it was exported from.
-    (tmp_path / 'state').mkdir()
-    (tmp_path / 'state/base_schedule.json').write_text(json.dumps({'published_at': 'base-old', 'blocks': []}), encoding='utf-8')
-    (tmp_path / 'state/individual_lessons.json').write_text(json.dumps({'last_modified': None, 'blocks': [
-        {'id': row['id']} for row in result['individual_blocks']]}), encoding='utf-8')
-    integration.reset_web_editor_state(result['individual_blocks'], sync_metadata=result['sync_metadata'])
-    state = json.loads((tmp_path / 'state/individual_lessons.json').read_text(encoding='utf-8'))
-    assert state['blocks'] == result['individual_blocks']
-
 
 @pytest.mark.parametrize('package', ['visualiser', 'visualiserTV'])
 def test_visualizer_type_dates_and_filters(tmp_path, package):
@@ -164,20 +137,15 @@ def test_duplicate_ids_rejected_at_all_python_boundaries(tmp_path):
 
 
 @pytest.mark.parametrize('column,value', [(13, 'bad JSON'), (13, '["2026-10-06"]'), (12, ''), (9, 45), (9, 60.5), (6, 'unknown')])
-def test_import_contradictions_fail_before_html_generation(tmp_path, column, value):
+def test_import_contradictions_are_refused_by_the_parser(tmp_path, column, value):
     source = tmp_path / 'bad.xlsx'
     excel_exporter.create_excel_from_html_data(records(), source, sync_metadata=SYNC)
     book = openpyxl.load_workbook(source)
     book['Schedule'].cell(2, column).value = value
     book.save(source)
     book.close()
-    html_dir = tmp_path / 'html'
-    html_dir.mkdir()
-    html = html_dir / 'schedule.html'
-    html.write_text('previous output', encoding='utf-8')
-    with pytest.raises(SchedulePipelineError):
-        SchedulePipeline().process_excel_to_outputs(str(source), {'html': str(html_dir)})
-    assert html.read_text(encoding='utf-8') == 'previous output'
+    with pytest.raises(ScheduleExchangeError):
+        excel_parser.parse_schedule(source)
 
 
 @pytest.mark.parametrize('section,column', [(0, 'B'), (0, 'X'), (99, 'B'), ('invalid', 'B')])
@@ -228,7 +196,7 @@ def test_legacy_optimizer_pause_columns_are_not_lesson_type(tmp_path, package):
     assert loaded['pause_before'].tolist() == [0]
 
 
-def test_legacy_unknown_origin_and_one_time_primary_identity(tmp_path, monkeypatch):
+def test_legacy_workbook_without_provenance_reads_rental(tmp_path):
     source = tmp_path / 'legacy.xlsx'
     book = openpyxl.Workbook()
     sheet = book.active
@@ -240,21 +208,9 @@ def test_legacy_unknown_origin_and_one_time_primary_identity(tmp_path, monkeypat
     book.close()
     first, second = excel_parser.parse_schedule(source), excel_parser.parse_schedule(source)
     assert first == second and first.sync_metadata is None
+    # The legacy "Vermietung" mark is recognized at the import boundary; such a file goes
+    # only into an empty group layer (tests/test_excel_db.py).
     assert first[1]['lesson_type'] == 'rental' and first[1]['block_id'] == ''
-    blocks = collect_individual_blocks_from_buildings(build_schedule_structure(first))
-    assert len(blocks) == 1 and blocks[0]['id'] == ''
-    monkeypatch.setattr(integration, 'get_schedule_state_dir', lambda: str(tmp_path / 'state'))
-    integration.check_excel_generation_origin(source)
-    integration.reset_web_editor_state(blocks)
-    path = tmp_path / 'state/individual_lessons.json'
-    before = path.read_bytes()
-    state = json.loads(before)
-    assert state['blocks'][0]['id'] and state['blocks'][0]['id'] != '1'
-    with pytest.raises(SchedulePipelineError, match='первичного импорта'):
-        integration.reset_web_editor_state(blocks)
-    with pytest.raises(SchedulePipelineError, match='первичного импорта'):
-        integration.check_excel_generation_origin(source)
-    assert path.read_bytes() == before
 
 
 def test_present_empty_revisions_differ_from_missing_metadata(tmp_path):
@@ -268,19 +224,6 @@ def test_present_empty_revisions_differ_from_missing_metadata(tmp_path):
     book = openpyxl.load_workbook(path)
     assert read_sync_metadata(book) == empty
     book.close()
-
-
-def test_partial_snapshot_cannot_reset_state(tmp_path, monkeypatch):
-    monkeypatch.setattr(integration, 'get_schedule_state_dir', lambda: str(tmp_path / 'state'))
-    with pytest.raises(SchedulePipelineError, match='Частичный'):
-        integration.reset_web_editor_state([], sync_metadata=dict(SYNC, snapshot_scope='partial'))
-    assert not (tmp_path / 'state').exists()
-
-
-def test_rental_class_only_html_is_removed():
-    stripped, removed = strip_non_group_activity_blocks_from_html(
-        "<div class='activity-block lesson-type-rental'>Rental</div><div class='activity-block lesson-type-group'>Lesson</div>")
-    assert removed == 1 and 'Rental' not in stripped and 'Lesson' in stripped
 
 
 def test_vba_transfer_and_both_import_paths_are_static():

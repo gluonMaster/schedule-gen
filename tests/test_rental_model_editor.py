@@ -1,4 +1,4 @@
-"""Rental rows of the Excel export and rental blocks of the HTML generator.
+"""Rental rows of the Excel export and rental blocks of the former generated page.
 
 The rental rules and API scenarios run on the database API: tests/test_schedule_api*.py;
 backups and restore: tests/test_backups.py; the editor page: tests/test_schedule_page.py.
@@ -12,7 +12,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from gear_xls.html_block_parser import parse_activity_block
-from gear_xls.generators.html_block_generator import HTMLBlockGenerator
 
 
 def rental(**updates):
@@ -52,11 +51,21 @@ def test_export_accepts_editor_clock_objects(tmp_path):
     assert (values[0][9], values[0][11]) == ("rental", "r1")
 
 
+# A rental block as the former generator (HTMLBlockGenerator, removed in phase 07) wrote it into
+# schedule.html; the migration still reads such pages. {lines}: the teacher and students lines.
+LEGACY_RENTAL_BLOCK = (
+    "<div class='activity-block activity-day-Mo lesson-type-rental' data-day='Mo' data-col-index='0' "
+    "data-building='Villa' data-room='1.01' data-lesson-type='rental'  data-rental-dates='[&quot;2026-10-05&quot;]'  "
+    "data-source-layer='individual' data-block-id='stable-id' data-block-metadata='{{}}' data-start-time='10:00' "
+    "data-end-time='11:00' data-start-row='12' data-row-span='12' style='top:231.0px; left:80px; width:100px; "
+    "height:182.75px; background-color:#abcdef; color:#000000; text-shadow:0 0 1px rgba(255, 255, 255, 0.5);'>"
+    "<strong>Vermietung</strong>{lines}<br>1.01<br>10:00-11:00<br>&#128197; 05.10.2026</div>"
+)
+
+
 @pytest.mark.parametrize("teacher,students", [("", "Org"), ("Contact", ""), ("", "")])
 def test_generated_block_preserves_empty_positions_dates_and_id(teacher, students):
-    interval = rental(id="stable-id", teacher=teacher, students=students, rental_dates=["2026-10-05"])
-    interval.update(start=600, end=660, col=0)
-    html = HTMLBlockGenerator()._generate_single_block(interval, 0, 540)
+    html = LEGACY_RENTAL_BLOCK.format(lines=f"<br>{teacher}<br>{students}")
     assert "data-block-id='stable-id'" in html
     assert "data-source-layer='individual'" in html
     attrs, body = html.split(">", 1)
