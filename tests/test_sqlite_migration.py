@@ -43,13 +43,14 @@ MANAGED = [
     managed("rental-dated", "rental", "Villa", "So", "K.07", "12:00", "14:00", subject="Vermietung",
             rental_dates=["2026-11-01", "2026-10-25"]),
 ]
+# As the former publication from the DOM wrote them, with an empty block_id and source_layer "base".
 GROUPS = [
     {"subject": "Russisch", "students": "3D", "teacher": "Muster Anna", "room": "2.09", "room_display": "2.09",
      "building": "Villa", "day": "Mo", "start_time": "16:00", "end_time": "17:30", "duration": 90,
-     "color": "rgb(85, 250, 194)", "lesson_type": "group"},
+     "color": "rgb(85, 250, 194)", "lesson_type": "group", "block_id": "", "source_layer": "base"},
     {"subject": "Kunst", "students": "Kunst Sa", "teacher": "", "room": "3.1", "room_display": "3.1",
      "building": "Kolibri", "day": "Sa", "start_time": "10:05", "end_time": "11:35", "duration": 90,
-     "color": "#77ddff", "lesson_type": "group"},
+     "color": "#77ddff", "lesson_type": "group", "block_id": "", "source_layer": "base"},
 ]
 HTML_ONLY_GROUP = {"subject": "Tanz", "students": "Tanz Fr", "teacher": "Beispiel Lena", "room": "1.06",
                    "building": "Villa", "day": "Fr", "start_time": "15:45", "end_time": "17:15",

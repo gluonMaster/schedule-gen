@@ -25,6 +25,10 @@ from gear_xls.storage.schema import CATALOG_KEYS
 REPORT_FORMAT = "schedgen.sqlite_migration_report"
 EDITOR_GRID = ("09:00", "20:00")
 _DATA_FIELDS = frozenset(LESSON_FIELDS) | frozenset(DATE_FIELDS)
+# Identity and layer marks of the former files (the publication from the DOM wrote
+# block_id "" and source_layer "base" into every group block). The database keeps them
+# as id and lesson_type; in metadata the Excel export would refuse them.
+_LEGACY_SERVICE_FIELDS = frozenset({"block_id", "source_layer"})
 
 
 def source_paths(source_root):
@@ -97,8 +101,8 @@ class _Plan:
                 return
         payload = {key: value for key, value in block.items() if key in _DATA_FIELDS}
         payload["lesson_type"] = lesson_type
-        payload["metadata"] = {key: value for key, value in block.items()
-                               if key not in _DATA_FIELDS and key not in DERIVED_FIELDS}
+        payload["metadata"] = {key: value for key, value in block.items() if key not in _DATA_FIELDS
+                               and key not in DERIVED_FIELDS and key not in _LEGACY_SERVICE_FIELDS}
         record, error = prepare_lesson(payload)
         if error:
             self.rejected.append(self.entry(source, index, block, error))
