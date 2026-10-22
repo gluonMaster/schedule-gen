@@ -22,9 +22,8 @@ from gear_xls.runtime_paths import (
     SPISKI_FILE_MAP,
     get_base_schedule_path,
     get_individual_lessons_path,
-    get_lock_json_path,
-    get_restore_status_path,
     get_schedule_html_path,
+    get_schedule_state_dir,
     get_spiski_dir,
 )
 from gear_xls.storage.records import DATE_FIELDS, DERIVED_FIELDS, LESSON_FIELDS, prepare_lesson
@@ -41,8 +40,9 @@ def source_paths(source_root):
         "base_schedule": get_base_schedule_path(root),
         "individual_lessons": get_individual_lessons_path(root),
         "schedule_html": get_schedule_html_path(root),
-        "lock": get_lock_json_path(root),
-        "restore_status": get_restore_status_path(root),
+        # Files of the former global edit lock and restore status; their modules are gone.
+        "lock": os.path.join(get_schedule_state_dir(root), "lock.json"),
+        "restore_status": os.path.join(get_schedule_state_dir(root), "restore_status.json"),
     }
     for key, filename in SPISKI_FILE_MAP.items():
         paths["spiski:" + key] = os.path.join(get_spiski_dir(root), filename)

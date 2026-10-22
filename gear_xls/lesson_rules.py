@@ -1,7 +1,7 @@
 """Pure checks and normalization of schedule lesson records.
 
-Shared by the JSON editor layers (state_manager, base_schedule_manager) and the
-SQLite storage (gear_xls.storage). Checks return an error text or None and may
+Used by the SQLite storage (gear_xls.storage), the migration and the former JSON
+layer of the Excel generation (base_schedule_manager). Checks return an error text or None and may
 normalize date lists in place; nothing here reads or writes files.
 """
 import re

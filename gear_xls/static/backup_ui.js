@@ -1,25 +1,23 @@
+// Backups and restore of the schedule database in the admin's menu.
+// Nobody has to stop working: a backup is a snapshot of the database; a restore is one
+// server transaction with a new epoch. Other pages learn about it from the change feed
+// and reload the data (schedule_store.js); this page reloads right after the answer.
 (function () {
   "use strict";
 
-  var RESTORE_OVERLAY_TEXT =
-    "Администратор выполняет восстановление базы расписания. Работа временно заблокирована. Вы сможете зайти после завершения восстановления.";
-  var DIRTY_BACKUP_WARNING =
-    "Есть неопубликованные изменения группового расписания. Резервная копия сохранит только опубликованное серверное состояние. Сначала опубликуйте расписание или продолжите без этих изменений.";
-  var RESTORE_EDIT_MODE_MESSAGE =
-    "Для восстановления сначала нажмите «Начать редактирование».";
-  var STATUS_POLL_MS = 5000;
-
-  var restorePollTimer = null;
-  var knownRestoreGeneration = null;
-  var restoreIsBlocking = false;
-  var selfRestoreRunning = false;
+  var KIND_LABELS = {
+    manual: "вручную",
+    safety: "страховочная (перед заменой данных)",
+    uploaded: "загружена из файла",
+    auto: "автоматическая (ежедневная)",
+  };
 
   function authUi() {
     return window.SchedGenAuthUI || null;
   }
 
-  function baseSyncUi() {
-    return window.SchedGenBaseSyncUI || null;
+  function store() {
+    return window.SchedGenStore || null;
   }
 
   function currentRole() {
@@ -36,7 +34,6 @@
     }
 
     ensureStyles();
-    startRestorePolling();
 
     if (isAdmin()) {
       insertAdminMenuItems();
@@ -96,7 +93,7 @@
     var comment = document.createElement("textarea");
     var downloadLabel = createElement("label", "schedgen-backup-checkbox");
     var download = document.createElement("input");
-    var createBackupButton = createButton("Создать backup", "primary", null);
+    var createBackupButton = createButton("Создать копию", "primary", null);
     var cancelButton = createButton("Отмена", "secondary", modal.close);
 
     comment.maxLength = 500;
@@ -112,7 +109,7 @@
     );
 
     createBackupButton.addEventListener("click", function () {
-      runBackupCreateFlow(modal, comment.value, download.checked, createBackupButton);
+      createBackup(modal, comment.value, download.checked, createBackupButton);
     });
 
     modal.body.appendChild(label);
@@ -123,79 +120,23 @@
     comment.focus();
   }
 
-  function runBackupCreateFlow(modal, comment, download, createButton) {
-    var baseUi = baseSyncUi();
-    var hasDirtyBase =
-      baseUi &&
-      typeof baseUi.hasUnpublishedGroupChanges === "function" &&
-      baseUi.hasUnpublishedGroupChanges();
-
-    modal.setStatus("");
-
-    if (!hasDirtyBase) {
-      createBackup(modal, comment, download, createButton);
-      return;
-    }
-
-    showChoiceModal({
-      title: "Неопубликованные изменения",
-      message: DIRTY_BACKUP_WARNING,
-      buttons: [
-        { label: "Опубликовать и создать backup", value: "publish", kind: "primary" },
-        {
-          label: "Создать backup без неопубликованных изменений",
-          value: "skip",
-          kind: "secondary",
-        },
-        { label: "Отмена", value: null, kind: "secondary" },
-      ],
-    }).then(function (choice) {
-      if (choice === "publish") {
-        if (!baseUi || typeof baseUi.publishScheduleForNavigation !== "function") {
-          modal.setStatus("Публикация расписания недоступна.", true);
-          return;
-        }
-        setButtonBusy(createButton, true);
-        Promise.resolve(baseUi.publishScheduleForNavigation())
-          .then(function (published) {
-            if (published) {
-              createBackup(modal, comment, download, createButton);
-              return;
-            }
-            modal.setStatus("Backup не создан: публикация не завершена.", true);
-            setButtonBusy(createButton, false);
-          })
-          .catch(function (error) {
-            console.error("Publish before backup failed:", error);
-            modal.setStatus("Backup не создан: ошибка публикации.", true);
-            setButtonBusy(createButton, false);
-          });
-        return;
-      }
-
-      if (choice === "skip") {
-        createBackup(modal, comment, download, createButton);
-      }
-    });
-  }
-
   function createBackup(modal, comment, download, createButton) {
     setButtonBusy(createButton, true);
     modal.setStatus("Создаётся резервная копия...");
 
     requestJson("/api/backups", {
       method: "POST",
-      body: { comment: comment || "", download: !!download },
+      body: { comment: comment || "" },
     }).then(function (result) {
       var backup;
 
       setButtonBusy(createButton, false);
       if (!result) {
-        modal.setStatus("Не удалось создать backup.", true);
+        modal.setStatus("Не удалось создать резервную копию.", true);
         return;
       }
       if (!result.response.ok || !result.data.ok) {
-        modal.setStatus(errorMessage(result.data, "Не удалось создать backup."), true);
+        modal.setStatus(errorMessage(result.data, "Не удалось создать резервную копию."), true);
         return;
       }
 
@@ -225,7 +166,8 @@
     var warning = createElement(
       "div",
       "schedgen-restore-warning",
-      "Текущее состояние расписания будет заменено данными из выбранной резервной копии."
+      "Текущее расписание будет заменено данными выбранной копии. Перед заменой сервер сохранит " +
+        "страховочную копию. Остальные пользователи продолжат работу: их страницы перечитают данные."
     );
     var acknowledgeLabel = createElement("label", "schedgen-backup-checkbox");
     var acknowledge = document.createElement("input");
@@ -280,18 +222,18 @@
   }
 
   function loadBackups(modal, state, list, selectedId, afterRender) {
-    modal.setStatus("Загрузка списка backup...");
+    modal.setStatus("Загрузка списка копий...");
     list.textContent = "";
     list.appendChild(createElement("div", "schedgen-backup-empty", "Загрузка..."));
 
     requestJson("/api/backups", { method: "GET" }).then(function (result) {
       if (!result) {
-        modal.setStatus("Не удалось загрузить список backup.", true);
+        modal.setStatus("Не удалось загрузить список копий.", true);
         renderBackupList(state, list, afterRender);
         return;
       }
       if (!result.response.ok || !result.data.ok) {
-        modal.setStatus(errorMessage(result.data, "Не удалось загрузить список backup."), true);
+        modal.setStatus(errorMessage(result.data, "Не удалось загрузить список копий."), true);
         renderBackupList(state, list, afterRender);
         return;
       }
@@ -312,7 +254,7 @@
 
     if (!state.backups.length) {
       list.appendChild(
-        createElement("div", "schedgen-backup-empty", "Серверных backup пока нет.")
+        createElement("div", "schedgen-backup-empty", "Резервных копий на сервере пока нет.")
       );
       if (typeof afterRender === "function") {
         afterRender();
@@ -356,16 +298,15 @@
       appendMeta(meta, "Автор", backupAuthor(backup));
       appendMeta(meta, "Тип", backupKindLabel(backup.backup_kind));
       appendMeta(meta, "Размер", formatSize(backup.size));
-      appendMeta(meta, "Base revision", backup.base_revision || "—");
-      appendMeta(meta, "Individual revision", backup.individual_revision || "—");
+      appendMeta(meta, "Содержимое", backupContents(backup));
       appendMeta(
         meta,
         "Статус",
         backup.valid
           ? backup.project_root_matches === false
-            ? "valid, другой project root"
-            : "valid"
-          : "invalid: " + (backup.invalid_reason || "ошибка проверки")
+            ? "можно восстановить, создана в другом каталоге проекта"
+            : "можно восстановить"
+          : "нельзя восстановить: " + (backup.invalid_reason || "ошибка проверки")
       );
       if (backup.uploaded_original_filename) {
         appendMeta(meta, "Исходный файл", backup.uploaded_original_filename);
@@ -439,7 +380,7 @@
       }
 
       backupId = result.data.backup && result.data.backup.id;
-      modal.setStatus("ZIP загружен и сохранён как server backup.");
+      modal.setStatus("Файл проверен и сохранён как резервная копия на сервере.");
       fileInput.value = "";
       uploadButton.disabled = true;
       loadBackups(modal, state, list, backupId, afterRender);
@@ -451,11 +392,7 @@
 
     modal.setStatus("");
     if (!selected || !selected.valid) {
-      modal.setStatus("Выберите valid backup.", true);
-      return;
-    }
-    if (!authUi() || typeof authUi().isEditMode !== "function" || !authUi().isEditMode()) {
-      modal.setStatus(RESTORE_EDIT_MODE_MESSAGE, true);
+      modal.setStatus("Выберите копию, которую можно восстановить.", true);
       return;
     }
 
@@ -471,9 +408,7 @@
     }
 
     state.restoring = true;
-    selfRestoreRunning = true;
-    restoreButton.disabled = true;
-    showRestoreOverlay();
+    setButtonBusy(restoreButton, true);
     modal.setStatus("Выполняется восстановление...");
     url = "/api/backups/" + encodeURIComponent(selected.id) + "/restore";
 
@@ -485,53 +420,58 @@
       },
     }).then(function (result) {
       state.restoring = false;
+      setButtonBusy(restoreButton, false);
       updateRestoreButton();
 
       if (!result) {
-        selfRestoreRunning = false;
-        hideRestoreOverlayIfIdle();
-        modal.setStatus("Не удалось выполнить restore.", true);
+        modal.setStatus("Не удалось выполнить восстановление.", true);
         return;
       }
 
       if (result.response.ok && result.data.ok) {
-        modal.setStatus("Восстановление завершено. Страница будет обновлена.");
-        showRestoreOverlay();
-        window.setTimeout(function () {
-          window.location.href = "/schedule";
-        }, 700);
+        modal.close();
+        reloadAfterRestore(selected, result.data);
         return;
       }
 
       if (result.data && result.data.code === "PROJECT_ROOT_MISMATCH") {
-        selfRestoreRunning = false;
-        hideRestoreOverlayIfIdle();
         askProjectMismatchConfirmation().then(function (confirmed) {
           if (confirmed) {
             runRestoreRequest(modal, state, restoreButton, updateRestoreButton, true);
           } else {
-            modal.setStatus("Restore отменён.");
+            modal.setStatus("Восстановление отменено.");
           }
         });
         return;
       }
 
-      if (result.data && result.data.code === "RESTORE_IN_PROGRESS") {
-        handleRestoreInProgress(result.data);
-        return;
-      }
+      modal.setStatus(errorMessage(result.data, "Не удалось выполнить восстановление."), true);
+    });
+  }
 
-      selfRestoreRunning = false;
-      hideRestoreOverlayIfIdle();
-      modal.setStatus(errorMessage(result.data, "Не удалось выполнить restore."), true);
+  // The same path as for every page with the old epoch: the store reloads the data.
+  function reloadAfterRestore(backup, answer) {
+    var message =
+      "Восстановлено из копии от " +
+      formatDate(backup.created_at || backup.uploaded_at) +
+      ". Прежнее состояние сохранено в страховочной копии " +
+      ((answer.safety_backup && answer.safety_backup.id) || "") +
+      ".";
+
+    if (!store()) {
+      window.location.reload();
+      return;
+    }
+    Promise.resolve(store().reloadData()).then(function () {
+      store().showNotice(message, "success", 10000);
     });
   }
 
   function askProjectMismatchConfirmation() {
     return showChoiceModal({
-      title: "Backup из другого проекта",
+      title: "Копия из другого каталога проекта",
       message:
-        "Project root резервной копии отличается от текущего проекта. Восстановить всё равно?",
+        "Резервная копия создана в другом каталоге проекта (например, в тестовой копии). Восстановить всё равно?",
       buttons: [
         { label: "Восстановить всё равно", value: true, kind: "danger" },
         { label: "Отмена", value: false, kind: "secondary" },
@@ -553,147 +493,6 @@
       }
     }
     return null;
-  }
-
-  function startRestorePolling() {
-    refreshRestoreStatus();
-    if (restorePollTimer !== null) {
-      return;
-    }
-    restorePollTimer = window.setInterval(refreshRestoreStatus, STATUS_POLL_MS);
-  }
-
-  function refreshRestoreStatus() {
-    requestJson("/api/restore/status", { method: "GET", suppressRestoreHandling: true }).then(
-      function (result) {
-        if (!result || !result.data) {
-          return;
-        }
-        handleRestoreStatus(result.data);
-      }
-    );
-  }
-
-  function handleRestoreStatus(data) {
-    var blocking = isRestoreStatusBlocking(data);
-    var generation = normalizeGeneration(data && data.generation);
-
-    if (knownRestoreGeneration === null) {
-      knownRestoreGeneration = generation;
-    } else if (
-      generation !== null &&
-      generation !== knownRestoreGeneration &&
-      !blocking &&
-      !selfRestoreRunning
-    ) {
-      window.location.href = "/schedule";
-      return;
-    }
-
-    if (generation !== null) {
-      knownRestoreGeneration = generation;
-    }
-
-    if (blocking) {
-      handleRestoreInProgress(data);
-      return;
-    }
-
-    restoreIsBlocking = false;
-    if (!selfRestoreRunning) {
-      hideRestoreOverlay();
-    }
-  }
-
-  function normalizeGeneration(value) {
-    var generation = Number(value);
-    return isNaN(generation) ? null : generation;
-  }
-
-  function isRestoreStatusBlocking(data) {
-    return !!(
-      data &&
-      (data.restore_in_progress || data.active || data.recovery_required)
-    );
-  }
-
-  function handleRestoreInProgress(data) {
-    restoreIsBlocking = true;
-    closeBackupModals();
-    closeExternalDialogs();
-    setEditModeFalse();
-    showRestoreOverlay(data);
-  }
-
-  function showRestoreOverlay(data) {
-    var overlay = document.getElementById("schedgen-restore-overlay");
-    var message;
-
-    if (!overlay) {
-      overlay = document.createElement("div");
-      overlay.id = "schedgen-restore-overlay";
-      overlay.setAttribute("role", "alert");
-      overlay.setAttribute("aria-live", "assertive");
-
-      message = createElement("div", "schedgen-restore-overlay-card");
-      message.appendChild(createElement("div", "schedgen-restore-spinner"));
-      message.appendChild(
-        createElement("div", "schedgen-restore-message", RESTORE_OVERLAY_TEXT)
-      );
-      overlay.appendChild(message);
-      document.body.appendChild(overlay);
-    }
-
-    document.body.classList.add("schedgen-restore-blocked");
-    if (data && data.recovery_required) {
-      overlay
-        .querySelector(".schedgen-restore-message")
-        .textContent =
-        data.recovery_message || data.message || RESTORE_OVERLAY_TEXT;
-    } else {
-      overlay.querySelector(".schedgen-restore-message").textContent =
-        RESTORE_OVERLAY_TEXT;
-    }
-  }
-
-  function hideRestoreOverlayIfIdle() {
-    if (!restoreIsBlocking) {
-      hideRestoreOverlay();
-    }
-  }
-
-  function hideRestoreOverlay() {
-    var overlay = document.getElementById("schedgen-restore-overlay");
-
-    if (overlay && overlay.parentNode) {
-      overlay.parentNode.removeChild(overlay);
-    }
-    document.body.classList.remove("schedgen-restore-blocked");
-  }
-
-  function closeBackupModals() {
-    document
-      .querySelectorAll(".schedgen-backup-modal-overlay")
-      .forEach(function (overlay) {
-        if (overlay.parentNode) {
-          overlay.parentNode.removeChild(overlay);
-        }
-      });
-  }
-
-  function closeExternalDialogs() {
-    if (
-      window.SchedGenLockUI &&
-      typeof window.SchedGenLockUI.closeOpenDialogs === "function"
-    ) {
-      window.SchedGenLockUI.closeOpenDialogs();
-    }
-  }
-
-  function setEditModeFalse() {
-    if (authUi() && typeof authUi().setEditMode === "function") {
-      authUi().setEditMode(false);
-    }
   }
 
   function createModal(title, extraClass) {
@@ -858,14 +657,6 @@
             }
           }
 
-          if (
-            data &&
-            data.code === "RESTORE_IN_PROGRESS" &&
-            !(options && options.suppressRestoreHandling)
-          ) {
-            handleRestoreInProgress(data);
-          }
-
           return { response: response, data: data };
         });
       })
@@ -912,16 +703,19 @@
   }
 
   function backupKindLabel(kind) {
-    if (kind === "manual") {
-      return "manual";
+    return KIND_LABELS[kind] || kind || "—";
+  }
+
+  function backupContents(backup) {
+    var counts = backup.counts;
+
+    if (!counts || typeof counts.lessons !== "number") {
+      return "—";
     }
-    if (kind === "safety") {
-      return "safety";
-    }
-    if (kind === "uploaded") {
-      return "uploaded";
-    }
-    return kind || "—";
+    return (
+      counts.lessons + " занятий, " + counts.columns + " явных колонок, " +
+      counts.catalog_items + " значений справочников"
+    );
   }
 
   function formatDate(value) {
@@ -1101,45 +895,6 @@
       "  font-size: 13px;",
       "}",
       ".schedgen-choice-message { margin: 0; font-size: 14px; line-height: 1.45; }",
-      "#schedgen-restore-overlay {",
-      "  position: fixed;",
-      "  inset: 0;",
-      "  z-index: 20000;",
-      "  display: flex;",
-      "  align-items: center;",
-      "  justify-content: center;",
-      "  padding: 20px;",
-      "  background: rgba(32,33,36,.58);",
-      "  font-family: Arial, sans-serif;",
-      "  pointer-events: auto;",
-      "}",
-      ".schedgen-restore-overlay-card {",
-      "  width: min(560px, calc(100vw - 32px));",
-      "  border-radius: 8px;",
-      "  background: #fff;",
-      "  color: #202124;",
-      "  padding: 24px;",
-      "  box-shadow: 0 14px 36px rgba(0,0,0,.26);",
-      "  display: flex;",
-      "  gap: 16px;",
-      "  align-items: center;",
-      "}",
-      ".schedgen-restore-message { font-size: 16px; line-height: 1.5; }",
-      ".schedgen-restore-spinner {",
-      "  width: 26px;",
-      "  height: 26px;",
-      "  flex: 0 0 auto;",
-      "  border: 3px solid #dce3ea;",
-      "  border-top-color: #1a73e8;",
-      "  border-radius: 50%;",
-      "  animation: schedgenRestoreSpin .9s linear infinite;",
-      "}",
-      "@keyframes schedgenRestoreSpin { to { transform: rotate(360deg); } }",
-      "body.schedgen-restore-blocked { overflow: hidden; }",
-      "body.schedgen-restore-blocked #schedgen-nav,",
-      "body.schedgen-restore-blocked .sticky-buttons,",
-      "body.schedgen-restore-blocked .schedule-container,",
-      "body.schedgen-restore-blocked .activity-block { pointer-events: none !important; }",
       "@media (max-width: 640px) {",
       "  .schedgen-backup-modal-footer { flex-direction: column-reverse; }",
       "  .schedgen-backup-btn { width: 100%; }",
@@ -1148,14 +903,6 @@
     ].join("\n");
     document.head.appendChild(style);
   }
-
-  window.SchedGenBackupUI = {
-    handleRestoreInProgress: handleRestoreInProgress,
-    refreshRestoreStatus: refreshRestoreStatus,
-    isRestoreBlocking: function () {
-      return restoreIsBlocking;
-    },
-  };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

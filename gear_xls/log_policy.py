@@ -10,7 +10,7 @@ from logging.handlers import TimedRotatingFileHandler
 
 LOG_RETENTION_DAYS = 30
 _POLLING_REQUEST = re.compile(
-    r'"GET (?:/health|/api/changes|/api/status|/api/restore/status)(?:\?\S*)? HTTP/[\d.]+" 200 ')
+    r'"GET (?:/health|/api/changes|/api/status)(?:\?\S*)? HTTP/[\d.]+" 200 ')
 _ANSI_STYLE = re.compile(r"\x1b\[[0-9;]*m")
 
 

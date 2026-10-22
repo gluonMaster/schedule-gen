@@ -18,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from gear_xls.storage import db, repository  # noqa: E402
+from gear_xls.storage.schema import SCHEMA_VERSION  # noqa: E402
 
 TODAY = date(2026, 10, 21)
 
@@ -53,7 +54,7 @@ def create(conn, **updates):
 
 def test_schema_created_once_and_reopened(tmp_path, db_path):
     with db.open_db(db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2  # FULL
@@ -67,7 +68,7 @@ def test_schema_created_once_and_reopened(tmp_path, db_path):
     with pytest.raises(db.StorageError):
         db.connect(str(tmp_path / "missing.sqlite3"))
     with db.open_db(db_path) as conn:
-        conn.execute("PRAGMA user_version = 2")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     with pytest.raises(db.StorageError):
         db.connect(db_path)
 
@@ -280,3 +281,44 @@ def test_columns_add_and_delete_with_expected_composition(conn):
     assert repository.delete_column(conn, "Villa", "Mi", "1.07", author="admin1", epoch=1,
                                     expected_lessons=[{"id": implicit["id"], "version": 1}]).ok
     assert [(c["day"], c["room"]) for c in repository.changes_since(conn, seq)["deleted_columns"]] == [("Mi", "1.07")]
+
+
+def test_schema_v1_journal_is_rebuilt_for_mass_replacement(tmp_path):
+    from gear_xls.storage import schema
+
+    # A v1 file with journal rows; seq 5 was the last number although its row is gone.
+    path = str(tmp_path / "v1.sqlite3")
+    old = sqlite3.connect(path, isolation_level=None)
+    old.execute("BEGIN")
+    schema.migrate_step(old, 1, "2026-10-21T00:00:00+00:00")
+    old.executemany("INSERT INTO change_log (seq, changed_at, author, action, entity, entity_id)"
+                    " VALUES (?, 't', 'a', 'create', 'catalog', ?)", [(1, "x"), (5, "y")])
+    old.execute("DELETE FROM change_log WHERE seq = 5")
+    old.execute("PRAGMA user_version = 1")
+    old.execute("COMMIT")
+    old.close()
+    with db.open_db(path) as conn:  # v1 -> v2 on open
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert [row["seq"] for row in journal(conn)] == [1]
+        result = repository.replace_dataset(conn, {"columns": []}, author="admin1", reason="restore")
+        assert result.ok and result.data_version == 6
+        row = journal(conn)[-1]
+        assert (row["action"], row["entity"], row["entity_id"]) == ("replace", "dataset", "restore")
+        assert db.integrity_check(conn) == ["ok"]
+
+
+def test_replace_dataset_by_types_keeps_other_lessons(conn):
+    kept = create(conn)
+    group = create(conn, lesson_type="group", subject="Mathe", students="2A", room="1.02")
+    new_group = {**lesson(lesson_type="group", subject="Kunst", students="3B", room="1.03"), "version": 4}
+    result = repository.replace_dataset(conn, {"lessons": [new_group]}, author="admin1", reason="optimizer",
+                                        lesson_types={"group"})
+    assert result.ok and result.value["epoch"] == 2
+    state = repository.read_state(conn)
+    assert [record["id"] for record in state["lessons"]][0] == kept["id"]
+    assert group["id"] not in {record["id"] for record in state["lessons"]}
+    replaced = state["lessons"][1]
+    assert (replaced["subject"], replaced["version"], replaced["room"]) == ("Kunst", 4, "1.03")
+    refused = repository.replace_dataset(conn, {"lessons": [lesson()]}, author="admin1", reason="optimizer",
+                                         lesson_types={"group"})
+    assert refused.error == repository.VALIDATION and repository.read_state(conn)["epoch"] == 2

@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from flask import Blueprint, jsonify, make_response, request
 
-from gear_xls import lesson_rules, presence, schedule_conflicts, schedule_view
+from gear_xls import backup_manager, lesson_rules, presence, schedule_conflicts, schedule_view
 from gear_xls.api_messages import COLUMN_REFUSALS, REFUSALS, validation_message
 from gear_xls.auth import current_user, login_required
 from gear_xls.lesson_type_utils import infer_regular_type_from_subject
@@ -27,6 +27,7 @@ bp = Blueprint("schedule_api", __name__)
 
 TRIAL_CLEANUP_INTERVAL = timedelta(minutes=5)
 CONVERT_ROLES = frozenset({"admin", "editor"})
+WRITE_METHODS = frozenset({"POST", "PATCH", "DELETE"})
 MAX_CATALOG_VALUE_LENGTH = 200
 _STATUS = {
     repository.VALIDATION: 400,
@@ -37,7 +38,6 @@ _STATUS = {
     repository.COLUMN_CHANGED: 409,
 }
 UNAVAILABLE_UNTIL_EXCEL = "Экспорт в Excel временно недоступен: редактор переводится на базу данных."
-UNAVAILABLE_UNTIL_BACKUPS = "Резервные копии временно недоступны: редактор переводится на базу данных."
 
 
 def _db():
@@ -130,6 +130,19 @@ def _cleanup_trials_if_due(conn):
         return
     if result.value:
         logger.info("Expired trial lessons removed: %s", ", ".join(result.value))
+
+
+@bp.before_request
+def make_daily_backup():
+    """The first change or feed poll of a day makes the automatic backup of that day."""
+    if request.method not in WRITE_METHODS and request.endpoint != "schedule_api.get_changes":
+        return
+    if current_user()["login"] is None:
+        return
+    try:
+        backup_manager.ensure_daily_backup(_today())
+    except Exception:  # the request goes on; the next try is in a few minutes
+        logger.exception("Daily automatic backup failed")
 
 
 # --- Reading ----------------------------------------------------------------------
@@ -320,20 +333,12 @@ def add_spiski_item_options():
     return response
 
 
-# --- Temporarily unavailable: Excel export (phase 07), backups and restore (phase 05) ----
+# --- Temporarily unavailable: Excel export (phase 07) ------------------------------------
 
 @bp.route("/export_to_excel", methods=["POST"])
 @login_required
 def export_to_excel():
     return _error("TEMPORARILY_UNAVAILABLE", UNAVAILABLE_UNTIL_EXCEL, 503)
-
-
-@bp.route("/api/backups", methods=["GET", "POST"])
-@bp.route("/api/backups/<path:_rest>", methods=["GET", "POST"])
-@bp.route("/api/restore/<path:_rest>", methods=["GET", "POST"])
-@login_required
-def backups_unavailable(_rest=None):
-    return _error("TEMPORARILY_UNAVAILABLE", UNAVAILABLE_UNTIL_BACKUPS, 503)
 
 
 # --- Database errors of any route -----------------------------------------------------

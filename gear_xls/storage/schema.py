@@ -5,12 +5,31 @@ by one: sqlite3.executescript() would commit the open transaction first.
 """
 import json
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 INITIAL_EPOCH = 1
 CATALOG_KEYS = ("subjects", "groups", "teachers", "rooms_Villa", "rooms_Kolibri")
 
 _DAYS_SQL = "('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So')"
 _CATALOGS_SQL = "(" + ", ".join(f"'{key}'" for key in CATALOG_KEYS) + ")"
+
+
+def _change_log_sql(table, actions, entities):
+    return f"""CREATE TABLE {table} (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        changed_at TEXT NOT NULL,
+        author TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN {_sql_list(actions)}),
+        entity TEXT NOT NULL CHECK (entity IN {_sql_list(entities)}),
+        entity_id TEXT NOT NULL,
+        lesson_type TEXT,
+        before_json TEXT,
+        after_json TEXT
+    )"""
+
+
+def _sql_list(values):
+    return "(" + ", ".join(f"'{value}'" for value in values) + ")"
+
 
 _V1 = (
     # Epoch, migration details, cleanup and publication marks; values are JSON.
@@ -54,17 +73,19 @@ _V1 = (
         UNIQUE (catalog, value_key)
     )""",
     # The last seq is the data_version. States are full JSON records before/after.
-    """CREATE TABLE change_log (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        changed_at TEXT NOT NULL,
-        author TEXT NOT NULL,
-        action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
-        entity TEXT NOT NULL CHECK (entity IN ('lesson', 'column', 'catalog')),
-        entity_id TEXT NOT NULL,
-        lesson_type TEXT,
-        before_json TEXT,
-        after_json TEXT
-    )""",
+    _change_log_sql("change_log", ("create", "update", "delete"), ("lesson", "column", "catalog")),
+    "CREATE INDEX change_log_by_entity ON change_log (entity, entity_id, seq)",
+)
+
+# v2: a mass replacement (restore, optimizer result, new schedule) is one journal row
+# "replace" of the entity "dataset"; its states are summaries, the full ones are in backups.
+# SQLite cannot change a CHECK, so the journal is rebuilt with its rows and seq counter.
+_V2 = (
+    _change_log_sql("change_log_v2", ("create", "update", "delete", "replace"),
+                    ("lesson", "column", "catalog", "dataset")),
+    "INSERT INTO change_log_v2 SELECT * FROM change_log",
+    "DROP TABLE change_log",
+    "ALTER TABLE change_log_v2 RENAME TO change_log",
     "CREATE INDEX change_log_by_entity ON change_log (entity, entity_id, seq)",
 )
 
@@ -78,5 +99,12 @@ def migrate_step(conn, version, now):
             "INSERT INTO meta (key, value) VALUES (?, ?)",
             [("epoch", json.dumps(INITIAL_EPOCH)), ("created_at", json.dumps(now))],
         )
+        return
+    if version == 2:
+        last_seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'change_log'").fetchone()
+        for statement in _V2:
+            conn.execute(statement)
+        if last_seq:  # AUTOINCREMENT never reuses a number, also one of a row that is gone
+            conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'change_log'", (last_seq[0],))
         return
     raise ValueError(f"No schema step to v{version}")

@@ -1395,13 +1395,12 @@ class TrayController:
             self.log.exception("Disabling autostart failed")
             return self._response(False, str(exc), ERROR_AUTOSTART_FAILED)
 
-    def get_local_lock_state(self) -> dict:
+    def get_active_users(self) -> dict:
+        """How many people work in the editor now: active_users of the running server's /health."""
         try:
-            if self.project_root not in sys.path:
-                sys.path.insert(0, self.project_root)
-            set_project_root_env(self.project_root)
-            lock_manager = importlib.import_module("gear_xls.lock_manager")
-            return lock_manager.get_lock_status()
+            with urlopen(get_server_health_url(self.project_root), timeout=1.0) as response:
+                data = json.loads(response.read(2048).decode("utf-8", errors="replace"))
+            return {"active_users": int(data.get("active_users") or 0)}
         except Exception as exc:
             return {"error": str(exc)}
 
@@ -1597,21 +1596,21 @@ class TrayWindow:
         user32.DestroyMenu(menu)
 
     def _confirm_destructive_action(self, action_name: str) -> bool:
-        lock_state = self.controller.get_local_lock_state()
-        if lock_state.get("error"):
+        users = self.controller.get_active_users()
+        if users.get("error"):
             result = _display_message(
-                "Состояние lock неизвестно",
-                "Не удалось прочитать локальный lock-state.\n"
-                f"Ошибка: {lock_state.get('error')}\n\n"
-                "Продолжение может прервать активную сессию сохранения.\n\n"
-                "Продолжить несмотря на неизвестное состояние?",
+                "Неизвестно, кто работает в редакторе",
+                "Сервер не ответил, сколько пользователей сейчас в редакторе.\n"
+                f"Ошибка: {users.get('error')}\n\n"
+                "Продолжение может прервать их работу.\n\n"
+                "Продолжить несмотря на это?",
                 MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2,
             )
             if result != MESSAGEBOX_IDOK:
                 return False
         extra = ""
-        if lock_state.get("holder"):
-            extra = f"\n\nАктивен lock редактора: {lock_state.get('holder')}. Действие может прервать текущую сессию."
+        if users.get("active_users"):
+            extra = f"\n\nСейчас в редакторе работают: {users['active_users']}. Действие может прервать их работу."
         result = _display_message(
             "Подтверждение",
             f"{action_name} может прервать активный запрос или окно сохранения.{extra}\n\nПродолжить?",

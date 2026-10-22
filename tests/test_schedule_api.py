@@ -241,13 +241,11 @@ def test_removed_and_temporarily_unavailable_routes(schedule_api):
     admin_one = schedule_api.client("admin_one", "admin")
     for method, url in [("post", "/api/lock/acquire"), ("get", "/api/lock/status"), ("delete", "/api/lock"),
                         ("get", "/api/status"), ("post", "/api/schedule/publish"), ("post", "/api/blocks"),
-                        ("put", "/api/blocks/some-id"), ("get", "/api/individual_lessons")]:
+                        ("put", "/api/blocks/some-id"), ("get", "/api/individual_lessons"),
+                        ("get", "/api/restore/status"), ("post", "/api/restore/status/clear")]:
         assert getattr(admin_one, method)(url, json={}).status_code == 404, url
-    for method, url in [("get", "/api/backups"), ("post", "/api/backups/upload"),
-                        ("post", "/api/backups/some-id/restore"), ("get", "/api/restore/status"),
-                        ("post", "/export_to_excel")]:
-        response = getattr(admin_one, method)(url, json={})
-        assert response.status_code == 503 and "временно недоступ" in response.json["error"], url
+    response = admin_one.post("/export_to_excel", json={})
+    assert response.status_code == 503 and "временно недоступ" in response.json["error"]
     anonymous = schedule_api.app.test_client()
     response = anonymous.get("/api/changes?since=0&epoch=1")
     assert response.status_code == 401 and response.json["code"] == "UNAUTHORIZED"

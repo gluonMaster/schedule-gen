@@ -5,7 +5,8 @@ runs exactly one transaction. Writes compare the epoch and the record version
 inside that transaction and append one change_log row per changed entity. The API
 passes the lesson types the author's role may touch (allowed_types); they are checked
 for the stored record and for its new state inside the same transaction. Roles and
-HTTP mapping belong to the API layer.
+HTTP mapping belong to the API layer. prepare_dataset and dataset_counts are helpers
+of the mass replacement (replace_dataset) without a transaction of their own.
 """
 import json
 import uuid
@@ -372,6 +373,114 @@ def add_catalog_item(conn, catalog, value, *, author):
         seq = _log(conn, author, "create", "catalog", f"{catalog}:{value.casefold()}",
                    after={"catalog": catalog, "value": value})
     return WriteResult(value={"added": True}, data_version=seq)
+
+
+# --- Mass replacement (restore, optimizer result, new schedule) ------------------
+
+def dataset_counts(conn):
+    """Numbers of lessons (also by type), explicit columns and catalog values."""
+    types = dict(conn.execute("SELECT lesson_type, COUNT(*) FROM lessons GROUP BY lesson_type ORDER BY lesson_type"))
+    return {
+        "lessons": sum(types.values()),
+        "lesson_types": types,
+        "columns": conn.execute("SELECT COUNT(*) FROM room_columns").fetchone()[0],
+        "catalog_items": conn.execute("SELECT COUNT(*) FROM catalog_items").fetchone()[0],
+    }
+
+
+def prepare_dataset(dataset, lesson_types=None):
+    """(prepared, None) or (None, error) for {lessons?, columns?, catalog?} of a mass replacement.
+
+    Lessons pass the storage rules and keep their id and version (new ones get a UUID and
+    version 1); with lesson_types every lesson must be of those types. Columns are
+    normalized, catalog values deduplicated ignoring case. A missing part stays None.
+    """
+    if not isinstance(dataset, dict):
+        return None, "dataset must be an object"
+    prepared = {"lessons": None, "columns": None, "catalog": None}
+    if dataset.get("lessons") is not None:
+        prepared["lessons"] = []
+        seen = set()
+        for index, data in enumerate(dataset["lessons"]):
+            record, error = prepare_lesson(data)
+            if error:
+                return None, f"lesson {index}: {error}"
+            version = data.get("version", 1)
+            if not _is_version(version) or version < 1:
+                return None, f"lesson {index}: version invalid"
+            if lesson_types is not None and record["lesson_type"] not in lesson_types:
+                return None, f"lesson {index}: lesson_type {record['lesson_type']} is not replaced"
+            record["id"] = str(record.get("id") or "").strip() or str(uuid.uuid4())
+            if record["id"] in seen:
+                return None, f"lesson {index}: duplicate id {record['id']}"
+            seen.add(record["id"])
+            record["version"] = version
+            prepared["lessons"].append(record)
+    if dataset.get("columns") is not None:
+        columns = {}
+        for index, item in enumerate(dataset["columns"]):
+            item = item if isinstance(item, dict) else {}
+            column, error = _normalize_column(item.get("building"), item.get("day"), item.get("room"))
+            if error:
+                return None, f"column {index}: {error}"
+            columns.setdefault(_column_id(column), column)
+        prepared["columns"] = list(columns.values())
+    if dataset.get("catalog") is not None:
+        catalog = dataset["catalog"]
+        unknown = sorted(set(catalog) - set(CATALOG_KEYS)) if isinstance(catalog, dict) else ["catalog"]
+        if unknown:
+            return None, f"Unknown catalog: {unknown[0]}"
+        prepared["catalog"] = {}
+        for key in CATALOG_KEYS:
+            values = {}
+            for value in catalog.get(key) or []:
+                value = value.strip() if isinstance(value, str) else ""
+                if not value or "\n" in value or "\r" in value:
+                    return None, f"catalog {key}: value must be a non-empty single line"
+                values.setdefault(value.casefold(), value)
+            prepared["catalog"][key] = list(values.values())
+    return prepared, None
+
+
+def replace_dataset(conn, dataset, *, author, reason, lesson_types=None, details=None, before_replace=None):
+    """Replace lessons, explicit columns and / or catalogs in one write transaction.
+
+    dataset: {lessons?, columns?, catalog?} (prepare_dataset); a missing part is kept.
+    With lesson_types only lessons of those types are deleted and inserted. The epoch
+    grows by one and one journal row "replace" / "dataset" (entity_id = reason) records
+    the counts before and after with details. before_replace(conn) runs inside the
+    transaction before the first change, so it sees exactly the state being replaced
+    and no other write can come between (a safety backup); its result dict goes to the
+    journal row too. Any exception rolls everything back. value = {epoch, before, after}.
+    """
+    prepared, error = prepare_dataset(dataset, lesson_types)
+    if error:
+        return WriteResult(error=VALIDATION, message=error)
+    with write_transaction(conn):
+        epoch = _epoch(conn)
+        before = {"epoch": epoch, "data_version": _data_version(conn), **dataset_counts(conn)}
+        extra = before_replace(conn) if before_replace else None
+        if prepared["lessons"] is not None:
+            if lesson_types is None:
+                conn.execute("DELETE FROM lessons")
+            else:
+                kinds = sorted(lesson_types)
+                conn.execute(f"DELETE FROM lessons WHERE lesson_type IN ({', '.join('?' * len(kinds))})", kinds)
+            for record in prepared["lessons"]:
+                _insert_lesson(conn, record, version=record["version"])
+        if prepared["columns"] is not None:
+            conn.execute("DELETE FROM room_columns")
+            conn.executemany("INSERT INTO room_columns (building, day, room) VALUES (:building, :day, :room)",
+                             prepared["columns"])
+        if prepared["catalog"] is not None:
+            conn.execute("DELETE FROM catalog_items")
+            conn.executemany(
+                "INSERT INTO catalog_items (catalog, value, value_key) VALUES (?, ?, ?)",
+                [(key, value, value.casefold()) for key, values in prepared["catalog"].items() for value in values])
+        set_meta(conn, "epoch", epoch + 1)
+        after = {"epoch": epoch + 1, **dataset_counts(conn), **(details or {}), **(extra or {})}
+        seq = _log(conn, author, "replace", "dataset", reason, before=before, after=after)
+    return WriteResult(value={"epoch": epoch + 1, "before": before, "after": after}, data_version=seq)
 
 
 # --- Initial fill ------------------------------------------------------------

@@ -1,13 +1,12 @@
-"""Snapshot provenance checks and guarded application of a generated editor.
+"""Snapshot provenance checks and guarded application of a generated editor (Excel path).
 
-Flask and the GUI generator may run in different processes. Writers therefore
-take the existing file locks (individual, then base: the order used by
-state_manager.publish_base) and compare revisions inside them. Lock ownership
-(lock.json) is only read here; a generation never clears another user's lock.
+The generation from Excel (gear_xls/integration.py) writes the former JSON/HTML files
+under their file locks (individual, then base) and compares revisions inside them.
+Phase 07 of the SQLite series replaces this path and removes the module.
 """
-import hashlib
 import json
 import os
+import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -27,50 +26,6 @@ LEGACY_IMPORT_MESSAGE = (
 
 class SnapshotConflictError(RuntimeError):
     """The snapshot may not replace or publish the current editor state."""
-
-
-GUARD_KEYS = ("expected_individual_revision", "lock_version", "expected_html_revision")
-GUARD_ERRORS = {
-    "NO_LOCK": (403, "No active lock"),
-    "STALE_LOCK": (403, "Сессия редактирования в этой вкладке устарела. Обновите страницу и начните редактирование снова."),
-    "INDIVIDUAL_REVISION_CONFLICT": (
-        409, "Индивидуальные занятия изменились на сервере. Изменение не применено: обновите данные и повторите."),
-    "SCHEDULE_HTML_CHANGED": (
-        409, "Расписание было перегенерировано или восстановлено после загрузки страницы. Обновите страницу."),
-}
-
-
-def parse_write_guard(login, data, revision_key="expected_individual_revision"):
-    """(guard, None) or (None, missing marker); a missing marker never allows a blind write."""
-    lock_version = data.get("lock_version")
-    try:
-        lock_version = None if isinstance(lock_version, bool) else int(lock_version)
-    except (TypeError, ValueError):
-        lock_version = None
-    if revision_key not in data:
-        return None, revision_key
-    if lock_version is None:
-        return None, "lock_version"
-    target = "expected_revision" if revision_key == "expected_individual_revision" else revision_key
-    return {"login": login, "lock_version": lock_version, target: data[revision_key]}, None
-
-
-def schedule_html_revision(data):
-    return hashlib.sha256(data).hexdigest()[:20]
-
-
-def write_guard_error(lock_state, current_revision, guard, check_revision=True):
-    """Error code for a guarded write, checked inside the individual critical section."""
-    if guard is None:
-        return None
-    if lock_state.get("holder") != guard.get("login"):
-        return "NO_LOCK"
-    if lock_state.get("version") != guard.get("lock_version"):
-        return "STALE_LOCK"
-    if (check_revision and "expected_revision" in guard
-            and _normalize_revision(guard["expected_revision"]) != _normalize_revision(current_revision)):
-        return "INDIVIDUAL_REVISION_CONFLICT"
-    return None
 
 
 def _state_is_empty(base_state, individual_state):
@@ -94,31 +49,6 @@ def snapshot_conflict(sync_metadata, base_state, individual_state):
         return ("После экспорта изменилось: " + ", ".join(changed) + ". Результат не применён: "
                 "создайте новый экспорт из веб-редактора и повторите.")
     return None
-
-
-def export_snapshot_conflict(sync_metadata, records, client_html_revision, *,
-                             html_revision, base_revision, individual_state):
-    """Server confirmation that an exported full payload matches the revisions it claims."""
-    if sync_metadata is None or sync_metadata["snapshot_scope"] != "full":
-        return None
-    stale = []
-    if client_html_revision is None or _normalize_revision(client_html_revision) != _normalize_revision(html_revision):
-        stale.append("страница редактора")
-    if _normalize_revision(sync_metadata["source_base_revision"]) != _normalize_revision(base_revision):
-        stale.append("базовое расписание")
-    if _normalize_revision(sync_metadata["source_individual_revision"]) != _normalize_revision(
-            individual_state.get("last_modified")):
-        stale.append("индивидуальные занятия/аренда")
-    else:
-        exported = {str(row.get("block_id") or "").strip() for row in records or [] if isinstance(row, dict)}
-        current = {str(block.get("id")) for block in individual_state.get("blocks", [])
-                   if isinstance(block, dict) and block.get("id")}
-        if exported - {""} != current:
-            stale.append("состав индивидуальных занятий/аренды")
-    if not stale:
-        return None
-    return ("Экспорт отменён: данные страницы не совпадают с текущим состоянием сервера ("
-            + ", ".join(stale) + "). Обновите страницу и повторите экспорт.")
 
 
 def read_editor_state(state_dir):
@@ -175,18 +105,6 @@ def locked_editor_state(state_dir, timeout=LOCK_WAIT_SECONDS):
             yield
 
 
-def _check_no_restore(state_dir):
-    path = os.path.join(state_dir, "restore_status.json")
-    try:
-        with open(path, "r", encoding="utf-8") as source:
-            status = json.load(source)
-    except (OSError, ValueError):
-        return
-    if isinstance(status, dict) and (status.get("active") or status.get("restore_in_progress")
-                                     or status.get("recovery_required")):
-        raise SnapshotConflictError("Идёт восстановление из резервной копии; генерация не применена.")
-
-
 def _prepared_blocks(individual_blocks, sync_metadata):
     blocks = [dict(block) for block in individual_blocks or []]
     seen_ids = set()
@@ -206,9 +124,15 @@ def _json_bytes(payload):
 
 
 def _replace_file(path, data):
-    from gear_xls.restore_manager import _replace_file as replace_file
-
-    replace_file(path, data)
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False, suffix=".tmp") as tmp:
+        tmp.write(data)
+    try:
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
 
 
 def replace_files_with_rollback(operations):
@@ -255,7 +179,6 @@ def apply_generated_state(individual_blocks, sync_metadata, state_dir, html_sour
             html_bytes = source.read()
 
     with locked_editor_state(state_dir):
-        _check_no_restore(state_dir)
         base_state, individual_state = read_editor_state(state_dir)
         message = snapshot_conflict(sync_metadata, base_state, individual_state)
         if message:

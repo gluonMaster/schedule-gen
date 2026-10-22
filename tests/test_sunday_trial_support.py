@@ -10,12 +10,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from gear_xls import backup_manager
 from gear_xls import excel_exporter
 from gear_xls import integration
 from gear_xls import rooms_routes
 from gear_xls import schedule_structure
-from gear_xls import state_manager
 from gear_xls.services import schedule_pipeline
 
 
@@ -46,75 +44,6 @@ def _regular_block(day="So", lesson_type="individual"):
         "end_time": "11:00",
         "lesson_type": lesson_type,
     }
-
-
-@pytest.fixture()
-def isolated_individual_state(tmp_path, monkeypatch):
-    path = tmp_path / "individual_lessons.json"
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LESSONS_PATH", str(path))
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LOCK_PATH", str(path) + ".lock")
-    return path
-
-
-def test_state_manager_accepts_sunday_trial_with_sunday_date():
-    block = _trial_block()
-
-    assert state_manager._validate_block(block, "admin") is None
-    assert block["trial_dates"] == ["2026-05-24"]
-
-
-def test_state_manager_rejects_sunday_trial_with_non_sunday_date():
-    block = _trial_block(trial_dates=["2026-05-25"])
-
-    assert "not matching block day So" in state_manager._validate_block(block, "admin")
-
-
-@pytest.mark.parametrize("role", ["admin", "editor", "organizer"])
-def test_state_manager_rejects_non_trial_sunday_for_all_roles(role):
-    block = _regular_block(lesson_type="individual" if role != "organizer" else "trial")
-    if role == "organizer":
-        block["lesson_type"] = "individual"
-
-    assert state_manager._validate_block(block, role)
-
-
-def test_convert_sunday_trial_to_regular_is_rejected(isolated_individual_state):
-    created, error = state_manager.add_block(_trial_block(), "admin")
-
-    assert error is None
-    converted, convert_error = state_manager.convert_block_to_regular(created["id"], "admin")
-    assert converted is None
-    assert convert_error == "Sunday is allowed only for trial lessons"
-
-
-def test_backup_validation_accepts_sunday_trial_individual_state():
-    backup_manager.validate_individual_state(
-        {"last_modified": None, "blocks": [{"id": "trial-1", **_trial_block()}]}
-    )
-
-
-def test_backup_validation_rejects_sunday_trial_with_wrong_weekday():
-    with pytest.raises(backup_manager.BackupValidationError):
-        backup_manager.validate_individual_state(
-            {
-                "last_modified": None,
-                "blocks": [{"id": "trial-1", **_trial_block(trial_dates=["2026-05-25"])}],
-            }
-        )
-
-
-def test_backup_validation_rejects_non_trial_sunday_individual_state():
-    with pytest.raises(backup_manager.BackupValidationError):
-        backup_manager.validate_individual_state(
-            {"last_modified": None, "blocks": [{"id": "lesson-1", **_regular_block()}]}
-        )
-
-
-def test_backup_validation_rejects_sunday_base_state():
-    with pytest.raises(backup_manager.BackupValidationError):
-        backup_manager.validate_base_state(
-            {"published_at": None, "published_by": None, "blocks": [_regular_block(lesson_type="group")]}
-        )
 
 
 def test_excel_export_keeps_sunday_trial_row(tmp_path):

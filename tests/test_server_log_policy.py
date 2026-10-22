@@ -17,7 +17,7 @@ def access(request_line, code):
 def test_successful_polls_are_dropped_but_requests_and_failures_stay():
     quiet = QuietPollingFilter()
     for line in ("GET /health HTTP/1.1", "GET /api/changes?since=12&epoch=1&editing=1 HTTP/1.1",
-                 "GET /api/status HTTP/1.1", "GET /api/restore/status HTTP/1.1"):
+                 "GET /api/status HTTP/1.1"):
         assert not quiet.filter(access(line, "200"))
     assert quiet.filter(access("GET /health HTTP/1.1", "\x1b[1m\x1b[35m500\x1b[0m"))
     assert quiet.filter(access("GET /api/status HTTP/1.1", "401"))

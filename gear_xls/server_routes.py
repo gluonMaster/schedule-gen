@@ -46,7 +46,7 @@ from gear_xls.runtime_paths import (
     set_project_root_env,
 )
 
-from gear_xls import api_routes, editor_page, presence, rooms_report, rooms_routes
+from gear_xls import api_routes, backup_routes, editor_page, presence, rooms_report, rooms_routes
 from gear_xls.auth import authenticate, current_user, get_or_create_secret_key, login_required
 
 
@@ -151,6 +151,7 @@ ROOMS_PAGE_TEMPLATE = rooms_routes.ROOMS_PAGE_TEMPLATE
 rooms_routes.configure(login_required, current_user, rooms_report, ROOMS_PAGE_TEMPLATE)
 app.register_blueprint(rooms_routes.bp)
 app.register_blueprint(api_routes.bp)
+app.register_blueprint(backup_routes.bp)
 
 
 @app.route("/js_modules/<path:filename>")

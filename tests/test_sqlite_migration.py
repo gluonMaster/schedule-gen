@@ -169,10 +169,10 @@ def test_published_base_apply_report_and_reverse_export(tmp_path):
         map(json.dumps, map(group_fields, GROUPS)))
     assert (out / "spiski/disciplins.txt").read_text(encoding="utf-8") == "Kunst\nRussisch\n"
 
-    # The rollback files pass the old editor checks.
-    from gear_xls import base_schedule_manager, state_manager
+    # The rollback files pass the editor checks (state_manager validated with the same rules).
+    from gear_xls import base_schedule_manager, lesson_rules
     for block in individual["blocks"]:
-        assert state_manager._validate_block(dict(block), "admin") is None
+        assert lesson_rules.validate_lesson(dict(block)) is None
     for index, block in enumerate(base["blocks"]):
         base_schedule_manager._validate_public_base_block(block, index)
 

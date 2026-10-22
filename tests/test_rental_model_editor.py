@@ -1,11 +1,9 @@
-"""Managed rental model of the JSON editor layer and restore validation.
+"""Rental rows of the Excel export and rental blocks of the HTML generator.
 
-The rental API scenarios run on the database API: tests/test_schedule_api*.py; the
-delivered editor page: tests/test_schedule_page.py.
+The rental rules and API scenarios run on the database API: tests/test_schedule_api*.py;
+backups and restore: tests/test_backups.py; the editor page: tests/test_schedule_page.py.
 """
-import json
 import sys
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -13,7 +11,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from gear_xls import backup_manager, restore_manager, state_manager
+from gear_xls.html_block_parser import parse_activity_block
 from gear_xls.generators.html_block_generator import HTMLBlockGenerator
 
 
@@ -25,66 +23,6 @@ def rental(**updates):
         "rental_dates": [], "color": "#abcdef", "notes": "Keep this metadata",
         **updates,
     }
-
-
-@pytest.fixture
-def isolated_individual_file(tmp_path, monkeypatch):
-    ind_path = tmp_path / "individual_lessons.json"
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LESSONS_PATH", str(ind_path))
-    monkeypatch.setattr(state_manager, "INDIVIDUAL_LOCK_PATH", str(ind_path) + ".lock")
-    monkeypatch.setattr(state_manager, "SCHEDULE_HTML_PATH", str(tmp_path / "missing.html"))
-    monkeypatch.setattr(state_manager, "_today_local_date", lambda: date(2026, 10, 1))
-    return ind_path
-
-
-@pytest.mark.parametrize("updates,error", [
-    ({"rental_dates": ["2026-10-12", "2026-10-05", "2026-10-05"]}, None),
-    ({"day": "So", "rental_dates": ["2026-10-04"]}, None),
-    ({"day": "So", "rental_dates": []}, "Sunday"),
-    ({"rental_dates": "2026-10-05"}, "list"),
-    ({"rental_dates": ["2026-02-30"]}, "invalid date"),
-    ({"rental_dates": ["2026-10-04"]}, "not matching"),
-    ({"rental_dates": ["20261005"]}, "YYYY-MM-DD"),
-    ({"start_time": "25:00"}, "invalid"),
-    ({"end_time": "09:00"}, "after"),
-    ({"teacher": []}, "string"),
-])
-def test_rental_validation(updates, error):
-    block = rental(**updates)
-    actual = state_manager._validate_block(block, "organizer")
-    assert actual is None if error is None else error in actual
-    if error is None:
-        assert block["rental_dates"] == sorted(set(updates["rental_dates"]))
-
-
-def test_rental_and_exact_legacy_trial_are_retained_on_read(isolated_individual_file):
-    ind_path = isolated_individual_file
-    blocks = [rental(id="dated-rental", rental_dates=["2026-09-28"]),
-              rental(id="legacy", lesson_type="trial", subject=" VERMietung ", trial_dates=["2026-09-28"]),
-              rental(id="ordinary", lesson_type="trial", subject="Trial", trial_dates=["2026-09-28"])]
-    ind_path.write_text(json.dumps({"last_modified": "old", "blocks": blocks}), encoding="utf-8")
-    retained = state_manager.get_individual_lessons()["blocks"]
-    assert retained == blocks[:2]
-    before = ind_path.read_bytes()
-    assert state_manager.get_individual_lessons()["blocks"] == retained
-    assert ind_path.read_bytes() == before
-    ordinary = rental(lesson_type="trial", subject="Trial", trial_dates=["2026-10-05"])
-    assert state_manager._validate_block(ordinary, "editor") is None
-    assert "rental_dates" not in ordinary
-    assert state_manager._validate_block(rental(lesson_type="trial", trial_dates=[]), "editor")
-
-
-def test_backup_restore_rental_dates_id_and_group_rejection():
-    for block in (rental(id="weekly"), rental(id="dated", day="So", rental_dates=["2026-10-04"])):
-        data = {"last_modified": "old", "blocks": [block]}
-        backup_manager.validate_individual_state(data)
-        restored = restore_manager._normalize_individual_state(data, restore_revision="restored")
-        assert restored["blocks"] == [block]
-        assert restored["last_modified"] == "restored"
-    with pytest.raises(backup_manager.BackupValidationError):
-        backup_manager.validate_individual_state({"blocks": [rental(id="bad", lesson_type="group")]})
-    with pytest.raises(backup_manager.BackupValidationError):
-        backup_manager.validate_individual_state({"blocks": [rental(id="bad", day="So")]})
 
 
 @pytest.mark.parametrize("raw_dates,valid", [('["2026-10-04"]', True), ('[]', False), ('broken', False)])
@@ -122,7 +60,7 @@ def test_generated_block_preserves_empty_positions_dates_and_id(teacher, student
     assert "data-block-id='stable-id'" in html
     assert "data-source-layer='individual'" in html
     attrs, body = html.split(">", 1)
-    parsed = state_manager._parse_embedded_individual_block(attrs, body.rsplit("</div>", 1)[0])
+    parsed = parse_activity_block(attrs, body.rsplit("</div>", 1)[0])
     assert parsed["id"] == "stable-id" and parsed["lesson_type"] == "rental"
     assert (parsed["teacher"], parsed["students"], parsed["room"]) == (teacher, students, "1.01")
     assert parsed["rental_dates"] == ["2026-10-05"]
