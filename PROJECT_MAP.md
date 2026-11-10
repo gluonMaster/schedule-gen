@@ -48,6 +48,7 @@ Excel-файлы оптимизатора.
 - Вход публикации: JSON-снимок базы `visualiser/schedule_snapshot.json` (`--input-json`)
 - Прежний вход: `visualiser/optimized_schedule.xlsx` (лист `Schedule` с **англ.** колонками) — при нём строятся и PDF по преподавателям и группам
 - Выход: `visualiser/enhanced_schedule_visualization.pdf` + `.html`
+- HTML для портала регистрации (`trial_intake` в `config.json`): каталог `trial-intake-catalog` и при `cta_enabled` ссылка на group-карточке — `/probestunde?lesson=<id>`; у плановых групп «Der Kurs befindet sich in der Planung…» — «Auf die Warteliste / В лист ожидания» на `/warteliste?lesson=<id>`, подпись без числового суффикса (`visualiser/planned_lessons.py`). Каталог и ID от этого не меняются, PDF тоже.
 
 ### `visualiserTV/`
 Почти тождественный `visualiser/`, но под телевизор (PDF с заданными размерами холста); вход — свой снимок `visualiserTV/schedule_snapshot.json`.

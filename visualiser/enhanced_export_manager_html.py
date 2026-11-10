@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from datetime import datetime
 from lesson_label_utils import class_age_label, get_lesson_type, label_text_or_empty, should_show_subject_line
+from planned_lessons import planned_display_group, trial_intake_link_html
 
 ORGANIZATION_NAME = 'Kinder- und Elternzentrum "KOLIBRI" e.V.'
 WEEKDAYS = {day: index for index, day in enumerate(('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'), 1)}
@@ -646,6 +647,7 @@ class HtmlExportMixin:
             data_attributes += f' data-lesson-id="{model["id"]}"'
         # Возраст только отображается: group входит в data-lesson-id и ссылки пробных уроков
         age_label = class_age_label(group_name)
+        group_name = planned_display_group(group_name)  # только подпись: data-group и ID — из исходной группы
         # Здание рядом с номером комнаты остаётся коротким маркером Kolibri/Villa,
         # полное название учреждения стоит один раз в шапке документа.
         group_name, teacher_name, room_name, start_time, end_time, building_name = map(
@@ -668,8 +670,7 @@ class HtmlExportMixin:
         block_html.append(f'                <div class="lesson-teacher">{teacher_name}</div>')
         block_html.append(f'                <div class="lesson-location">{room_name}, {building_name}</div>')
         if model and cta_enabled:
-            url = escape(f'{portal_origin}/probestunde?lesson={model["id"]}')
-            block_html.append(f'                <a class="trial-intake-link" href="{url}"><span class="cta-de">Probestunde anfragen /</span><span class="cta-ru">Запросить пробное</span></a>')
+            block_html.append('                ' + trial_intake_link_html(portal_origin, model))
         block_html.append('            </div>')
 
         return '\n'.join(block_html)
