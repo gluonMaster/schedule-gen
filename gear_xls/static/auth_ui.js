@@ -38,8 +38,9 @@
   };
   var NEUTRAL_PROJECT_COLOR = "#78909c";
   var LANGS = ["ru", "de"];
-  // Open forms with input (lesson dialogs, a new column): switching the language reloads the page.
-  var INPUT_DIALOGS = "#edit-form, #create-form, #addColumnOverlay";
+  // Open forms with input (lesson dialogs, a new column, backups): switching the language reloads the page.
+  var INPUT_DIALOGS =
+    "#edit-form, #create-form, #addColumnOverlay, .schedgen-backup-create-modal, .schedgen-backup-restore-modal";
 
   var isEditMode = false;
 

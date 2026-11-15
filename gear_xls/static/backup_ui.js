@@ -5,11 +5,12 @@
 (function () {
   "use strict";
 
+  var t = window.SchedGenI18n.t;
   var KIND_LABELS = {
-    manual: "вручную",
-    safety: "страховочная (перед заменой данных)",
-    uploaded: "загружена из файла",
-    auto: "автоматическая (ежедневная)",
+    manual: t("admin.backup.kind.manual"),
+    safety: t("admin.backup.kind.safety"),
+    uploaded: t("admin.backup.kind.uploaded"),
+    auto: t("admin.backup.kind.auto"),
   };
 
   function authUi() {
@@ -56,12 +57,12 @@
 
     createItem = createMenuItem(
       "schedgen-menu-backup-create",
-      "Создать резервную копию",
+      t("admin.backup.create"),
       openCreateBackupModal
     );
     restoreItem = createMenuItem(
       "schedgen-menu-backup-restore",
-      "Восстановить из резервной копии",
+      t("admin.backup.restore"),
       openRestoreModal
     );
 
@@ -87,25 +88,25 @@
   }
 
   function openCreateBackupModal() {
-    var modal = createModal("Создать резервную копию", "schedgen-backup-create-modal");
+    var modal = createModal(t("admin.backup.create"), "schedgen-backup-create-modal");
     var label = createElement("label", "schedgen-backup-field");
-    var labelText = createElement("span", null, "Комментарий");
+    var labelText = createElement("span", null, t("admin.backup.comment"));
     var comment = document.createElement("textarea");
     var downloadLabel = createElement("label", "schedgen-backup-checkbox");
     var download = document.createElement("input");
-    var createBackupButton = createButton("Создать копию", "primary", null);
-    var cancelButton = createButton("Отмена", "secondary", modal.close);
+    var createBackupButton = createButton(t("admin.backup.create_button"), "primary", null);
+    var cancelButton = createButton(t("common.action.cancel"), "secondary", modal.close);
 
     comment.maxLength = 500;
     comment.rows = 3;
-    comment.placeholder = "Необязательно";
+    comment.placeholder = t("admin.backup.optional");
     label.appendChild(labelText);
     label.appendChild(comment);
 
     download.type = "checkbox";
     downloadLabel.appendChild(download);
     downloadLabel.appendChild(
-      document.createTextNode("Скачать ZIP после создания")
+      document.createTextNode(t("admin.backup.download_after"))
     );
 
     createBackupButton.addEventListener("click", function () {
@@ -122,7 +123,7 @@
 
   function createBackup(modal, comment, download, createButton) {
     setButtonBusy(createButton, true);
-    modal.setStatus("Создаётся резервная копия...");
+    modal.setStatus(t("admin.backup.creating"));
 
     requestJson("/api/backups", {
       method: "POST",
@@ -132,16 +133,16 @@
 
       setButtonBusy(createButton, false);
       if (!result) {
-        modal.setStatus("Не удалось создать резервную копию.", true);
+        modal.setStatus(t("admin.backup.create_failed"), true);
         return;
       }
       if (!result.response.ok || !result.data.ok) {
-        modal.setStatus(errorMessage(result.data, "Не удалось создать резервную копию."), true);
+        modal.setStatus(errorMessage(result.data, t("admin.backup.create_failed")), true);
         return;
       }
 
       backup = result.data.backup || {};
-      modal.setStatus("Резервная копия создана: " + (backup.filename || backup.id || ""));
+      modal.setStatus(t("admin.backup.created", { name: backup.filename || backup.id || "" }));
       if (download && backup.download_url) {
         openDownload(backup.download_url);
       }
@@ -150,7 +151,7 @@
 
   function openRestoreModal() {
     var modal = createModal(
-      "Восстановить из резервной копии",
+      t("admin.backup.restore"),
       "schedgen-backup-restore-modal"
     );
     var state = {
@@ -161,18 +162,17 @@
     };
     var uploadRow = createElement("div", "schedgen-upload-row");
     var fileInput = document.createElement("input");
-    var uploadButton = createButton("Загрузить ZIP", "secondary", null);
+    var uploadButton = createButton(t("admin.backup.upload_button"), "secondary", null);
     var list = createElement("div", "schedgen-backup-list");
     var warning = createElement(
       "div",
       "schedgen-restore-warning",
-      "Текущее расписание будет заменено данными выбранной копии. Перед заменой сервер сохранит " +
-        "страховочную копию. Остальные пользователи продолжат работу: их страницы перечитают данные."
+      t("admin.backup.restore_warning")
     );
     var acknowledgeLabel = createElement("label", "schedgen-backup-checkbox");
     var acknowledge = document.createElement("input");
-    var restoreButton = createButton("Восстановить", "danger", null);
-    var closeButton = createButton("Закрыть", "secondary", modal.close);
+    var restoreButton = createButton(t("admin.backup.restore_button"), "danger", null);
+    var closeButton = createButton(t("common.action.close"), "secondary", modal.close);
 
     fileInput.type = "file";
     fileInput.accept = ".zip,application/zip,application/x-zip-compressed";
@@ -190,7 +190,7 @@
     acknowledge.addEventListener("change", updateRestoreButton);
     acknowledgeLabel.appendChild(acknowledge);
     acknowledgeLabel.appendChild(
-      document.createTextNode("Я понимаю, что текущее состояние будет заменено")
+      document.createTextNode(t("admin.backup.acknowledge"))
     );
 
     restoreButton.disabled = true;
@@ -222,18 +222,18 @@
   }
 
   function loadBackups(modal, state, list, selectedId, afterRender) {
-    modal.setStatus("Загрузка списка копий...");
+    modal.setStatus(t("admin.backup.list_loading"));
     list.textContent = "";
-    list.appendChild(createElement("div", "schedgen-backup-empty", "Загрузка..."));
+    list.appendChild(createElement("div", "schedgen-backup-empty", t("admin.backup.loading")));
 
     requestJson("/api/backups", { method: "GET" }).then(function (result) {
       if (!result) {
-        modal.setStatus("Не удалось загрузить список копий.", true);
+        modal.setStatus(t("admin.backup.list_failed"), true);
         renderBackupList(state, list, afterRender);
         return;
       }
       if (!result.response.ok || !result.data.ok) {
-        modal.setStatus(errorMessage(result.data, "Не удалось загрузить список копий."), true);
+        modal.setStatus(errorMessage(result.data, t("admin.backup.list_failed")), true);
         renderBackupList(state, list, afterRender);
         return;
       }
@@ -254,7 +254,7 @@
 
     if (!state.backups.length) {
       list.appendChild(
-        createElement("div", "schedgen-backup-empty", "Резервных копий на сервере пока нет.")
+        createElement("div", "schedgen-backup-empty", t("admin.backup.empty"))
       );
       if (typeof afterRender === "function") {
         afterRender();
@@ -294,22 +294,24 @@
       header.appendChild(title);
       card.appendChild(header);
 
-      appendMeta(meta, "Дата", formatDate(backup.created_at || backup.uploaded_at));
-      appendMeta(meta, "Автор", backupAuthor(backup));
-      appendMeta(meta, "Тип", backupKindLabel(backup.backup_kind));
-      appendMeta(meta, "Размер", formatSize(backup.size));
-      appendMeta(meta, "Содержимое", backupContents(backup));
+      appendMeta(meta, t("admin.backup.meta.date"), formatDate(backup.created_at || backup.uploaded_at));
+      appendMeta(meta, t("admin.backup.meta.author"), backupAuthor(backup));
+      appendMeta(meta, t("admin.backup.meta.kind"), backupKindLabel(backup.backup_kind));
+      appendMeta(meta, t("admin.backup.meta.size"), formatSize(backup.size));
+      appendMeta(meta, t("admin.backup.meta.contents"), backupContents(backup));
       appendMeta(
         meta,
-        "Статус",
+        t("admin.backup.meta.status"),
         backup.valid
           ? backup.project_root_matches === false
-            ? "можно восстановить, создана в другом каталоге проекта"
-            : "можно восстановить"
-          : "нельзя восстановить: " + (backup.invalid_reason || "ошибка проверки")
+            ? t("admin.backup.status.foreign")
+            : t("admin.backup.status.ok")
+          : t("admin.backup.status.invalid", {
+              reason: backup.invalid_reason || t("admin.backup.status.check_error"),
+            })
       );
       if (backup.uploaded_original_filename) {
-        appendMeta(meta, "Исходный файл", backup.uploaded_original_filename);
+        appendMeta(meta, t("admin.backup.meta.original_file"), backup.uploaded_original_filename);
       }
       card.appendChild(meta);
 
@@ -351,7 +353,7 @@
     var formData;
 
     if (!file) {
-      modal.setStatus("Выберите ZIP-файл.", true);
+      modal.setStatus(t("admin.backup.choose_zip"), true);
       return;
     }
 
@@ -359,7 +361,7 @@
     formData.append("file", file);
     state.uploading = true;
     uploadButton.disabled = true;
-    modal.setStatus("Загрузка ZIP...");
+    modal.setStatus(t("admin.backup.uploading"));
 
     requestJson("/api/backups/upload", {
       method: "POST",
@@ -371,16 +373,16 @@
       uploadButton.disabled = !fileInput.files || !fileInput.files.length;
 
       if (!result) {
-        modal.setStatus("Не удалось загрузить ZIP.", true);
+        modal.setStatus(t("admin.backup.upload_failed"), true);
         return;
       }
       if (!result.response.ok || !result.data.ok) {
-        modal.setStatus(errorMessage(result.data, "Не удалось загрузить ZIP."), true);
+        modal.setStatus(errorMessage(result.data, t("admin.backup.upload_failed")), true);
         return;
       }
 
       backupId = result.data.backup && result.data.backup.id;
-      modal.setStatus("Файл проверен и сохранён как резервная копия на сервере.");
+      modal.setStatus(t("admin.backup.uploaded"));
       fileInput.value = "";
       uploadButton.disabled = true;
       loadBackups(modal, state, list, backupId, afterRender);
@@ -392,7 +394,7 @@
 
     modal.setStatus("");
     if (!selected || !selected.valid) {
-      modal.setStatus("Выберите копию, которую можно восстановить.", true);
+      modal.setStatus(t("admin.backup.choose_valid"), true);
       return;
     }
 
@@ -409,7 +411,7 @@
 
     state.restoring = true;
     setButtonBusy(restoreButton, true);
-    modal.setStatus("Выполняется восстановление...");
+    modal.setStatus(t("admin.backup.restoring"));
     url = "/api/backups/" + encodeURIComponent(selected.id) + "/restore";
 
     requestJson(url, {
@@ -424,7 +426,7 @@
       updateRestoreButton();
 
       if (!result) {
-        modal.setStatus("Не удалось выполнить восстановление.", true);
+        modal.setStatus(t("admin.backup.restore_failed"), true);
         return;
       }
 
@@ -439,24 +441,22 @@
           if (confirmed) {
             runRestoreRequest(modal, state, restoreButton, updateRestoreButton, true);
           } else {
-            modal.setStatus("Восстановление отменено.");
+            modal.setStatus(t("admin.backup.restore_cancelled"));
           }
         });
         return;
       }
 
-      modal.setStatus(errorMessage(result.data, "Не удалось выполнить восстановление."), true);
+      modal.setStatus(errorMessage(result.data, t("admin.backup.restore_failed")), true);
     });
   }
 
   // The same path as for every page with the old epoch: the store reloads the data.
   function reloadAfterRestore(backup, answer) {
-    var message =
-      "Восстановлено из копии от " +
-      formatDate(backup.created_at || backup.uploaded_at) +
-      ". Прежнее состояние сохранено в страховочной копии " +
-      ((answer.safety_backup && answer.safety_backup.id) || "") +
-      ".";
+    var message = t("admin.backup.restored", {
+      date: formatDate(backup.created_at || backup.uploaded_at),
+      backup: (answer.safety_backup && answer.safety_backup.id) || "",
+    });
 
     if (!store()) {
       window.location.reload();
@@ -469,12 +469,11 @@
 
   function askProjectMismatchConfirmation() {
     return showChoiceModal({
-      title: "Копия из другого каталога проекта",
-      message:
-        "Резервная копия создана в другом каталоге проекта (например, в тестовой копии). Восстановить всё равно?",
+      title: t("admin.backup.foreign_title"),
+      message: t("admin.backup.foreign_message"),
       buttons: [
-        { label: "Восстановить всё равно", value: true, kind: "danger" },
-        { label: "Отмена", value: false, kind: "secondary" },
+        { label: t("admin.backup.foreign_confirm"), value: true, kind: "danger" },
+        { label: t("common.action.cancel"), value: false, kind: "secondary" },
       ],
     });
   }
@@ -508,7 +507,7 @@
     var status = createElement("div", "schedgen-backup-status");
     var footer = createElement("div", "schedgen-backup-modal-footer");
 
-    closeButton.setAttribute("aria-label", "Закрыть");
+    closeButton.setAttribute("aria-label", t("common.action.close"));
     header.appendChild(titleNode);
     header.appendChild(closeButton);
     body.appendChild(status);
@@ -712,10 +711,11 @@
     if (!counts || typeof counts.lessons !== "number") {
       return "—";
     }
-    return (
-      counts.lessons + " занятий, " + counts.columns + " явных колонок, " +
-      counts.catalog_items + " значений справочников"
-    );
+    return t("admin.backup.contents", {
+      lessons: counts.lessons,
+      columns: counts.columns,
+      catalog: counts.catalog_items,
+    });
   }
 
   function formatDate(value) {
@@ -728,7 +728,7 @@
     if (isNaN(date.getTime())) {
       return String(value);
     }
-    return date.toLocaleString("ru-RU");
+    return date.toLocaleString(window.SchedGenI18n.locale);
   }
 
   function formatSize(bytes) {

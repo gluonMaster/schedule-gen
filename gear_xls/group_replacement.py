@@ -4,11 +4,12 @@ gear_xls.excel_db_import) and «Новое расписание» of the admin's
 repository.replace_dataset with lesson_types={"group"}: managed lessons stay as they are.
 Inside the transaction, under its write lock, the caller's check runs first (it raises
 ReplacementRefused and nothing changes), then a safety backup of exactly the state being
-replaced. The epoch grows, so every open editor page reloads the data.
+replaced. The epoch grows, so every open editor page reloads the data. The comment of the
+safety backup of «Новое расписание» is in the language of the admin's session.
 """
 import logging
 
-from gear_xls import backup_manager
+from gear_xls import backup_manager, i18n
 from gear_xls.day_constants import WEB_EDITOR_DAYS
 from gear_xls.runtime_paths import get_database_path
 from gear_xls.storage import repository
@@ -82,7 +83,8 @@ def summary(result):
 def new_schedule(author, display_name, *, project_root=None):
     """Delete every group lesson and set the default room columns; managed lessons stay."""
     result = replace_group_lessons([], author=author, display_name=display_name, reason=NEW_SCHEDULE_REASON,
-                                   comment="Перед созданием нового расписания", columns=default_columns(),
+                                   comment=i18n.t("api.new_schedule.safety_comment", i18n.session_lang()),
+                                   columns=default_columns(),
                                    project_root=project_root)
     if not result.ok:  # the default columns always pass; kept as a guard
         raise RuntimeError(result.message)

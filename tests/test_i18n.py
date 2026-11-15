@@ -2,17 +2,20 @@
 modules for Russian text outside it, the language of the account and the session, the German
 pages and server answers."""
 import ast
+import io
 import json
 import os
 import re
 import secrets
 import shutil
+import zipfile
+from datetime import date
 
 import bcrypt
 import pytest
 
 from conftest import ROOT, lesson
-from gear_xls import editor_page, i18n, rooms_routes, runtime_paths
+from gear_xls import backup_manager, editor_page, i18n, rooms_routes, runtime_paths
 
 GEAR = ROOT / "gear_xls"
 DICTIONARY_FILES = sorted((GEAR / "i18n").glob("*.json"))
@@ -24,7 +27,7 @@ TEMPLATE_SLOT = re.compile(r"\{\{ t:([\w.]+) \}\}")
 
 # Modules of the editor pages whose texts reach the user (paths in gear_xls/).
 JS_MODULES = [
-    "static/auth_ui.js", "static/i18n.js", "static/individual_ui.js", "static/lesson_edit.js",
+    "static/auth_ui.js", "static/backup_ui.js", "static/i18n.js", "static/individual_ui.js", "static/lesson_edit.js",
     "static/lesson_gestures.js", "static/lesson_render.js", "static/project_ui.js", "static/rooms_booking.js",
     "static/rooms_report.js", "static/rooms_schedule_focus.js", "static/schedule_search_ui.js",
     "static/schedule_store.js",
@@ -38,20 +41,22 @@ JS_MODULES = [
     "js_modules/services/block_drop_service.js", "js_modules/services/building_service.js",
     "js_modules/services/grid_snap_service.js",
 ]
+# Not here: excel_db_import.py, whose report button 3 of the GUI shows (the GUI stays Russian).
 PY_MODULES = [
-    "access.py", "api_messages.py", "api_routes.py", "auth.py", "editor_page.py", "html_javascript.py", "i18n.py",
-    "rooms_report.py", "rooms_routes.py", "schedule_view.py", "server_routes.py",
+    "access.py", "api_messages.py", "api_routes.py", "auth.py", "backup_manager.py", "backup_routes.py",
+    "editor_page.py", "excel_db_export.py", "excel_exporter.py", "group_replacement.py", "html_javascript.py",
+    "i18n.py", "restore_manager.py", "rooms_report.py", "rooms_routes.py", "schedule_admin_routes.py",
+    "schedule_view.py", "server_routes.py",
     "generators/html_coordinator.py", "generators/html_structure_generator.py", "generators/html_table_generator.py",
 ]
-# The admin tools: part 2 of phase 05 translates them and empties this list.
-PART2_PENDING = [
-    "static/backup_ui.js",
-    "backup_manager.py", "backup_routes.py", "excel_db_export.py", "excel_db_import.py", "excel_exporter.py",
-    "schedule_admin_routes.py",
-]
+# Headers of the Schedule sheet: the exchange format of the workbook, never translated.
+EXCEL_HEADERS = ("Занятие", "Группа", "Преподаватель", "Кабинет", "Здание", "День", "Начало", "Конец",
+                 "Продолжительность", "Тип занятия", "Даты (JSON)")
 # Literals that are no interface text: (module, text).
 NOT_INTERFACE = {
     ("server_routes.py", "Запуск Flask-сервера"),  # checks that the console can print the log
+    *(("excel_exporter.py", header) for header in EXCEL_HEADERS),
+    ("excel_exporter.py", "Математика"), ("excel_exporter.py", "Иванов И.И."),  # the sample row of __main__
 }
 
 
@@ -273,7 +278,7 @@ def test_the_scan_finds_russian_text_and_skips_comments_and_logs(tmp_path, monke
 
 
 def test_every_script_of_the_pages_is_scanned():
-    scanned = set(JS_MODULES) | set(PART2_PENDING)
+    scanned = set(JS_MODULES)
     for path in editor_page.HEAD_SCRIPTS + editor_page.PAGE_SCRIPTS:
         assert path in scanned, path
     embedded = re.findall(r"js_modules\.get\('([\w/]+)'", (GEAR / "html_javascript.py").read_text(encoding="utf-8"))
@@ -392,3 +397,39 @@ def test_page_without_database_in_german(schedule_api):
     assert response.status_code == 503
     page = response.get_data(as_text=True)
     assert "<html lang='de'>" in page and "Die Stundenplan-Datenbank ist nicht erreichbar" in page
+
+
+def test_admin_tools_answer_in_the_language_of_the_session(schedule_api, monkeypatch):
+    monkeypatch.setattr(backup_manager, "_daily_done", {})
+    monkeypatch.setattr(backup_manager, "_daily_retry_at", {})
+    admin = schedule_api.client("admin_de", "admin", lang="de")
+    russian = schedule_api.client("admin_one", "admin")
+
+    export = admin.post("/export_to_excel")
+    assert export.json["error"] == "Die Datenbank enthält keine Einträge: Es gibt nichts zu exportieren."
+    assert admin.post("/api/schedule/new", json={}).json["error"] == "Der neue Stundenplan muss bestätigt werden."
+    upload = admin.post("/api/backups/upload", data={"file": (io.BytesIO(b"not a zip"), "copy.zip")},
+                        content_type="multipart/form-data")
+    assert upload.json["code"] == "INVALID_BACKUP_ZIP" and upload.json["error"] == "Die Datei ist kein ZIP-Archiv."
+
+    # The daily copy and a safety backup of «Новое расписание» made in German, a broken archive.
+    auto = backup_manager.ensure_daily_backup(date(2026, 10, 1))
+    assert admin.post("/api/schedule/new", json={"confirm": True}).json["ok"]
+    broken = "schedgen_backup_20260101_000000_0000abcd"
+    with open(backup_manager.get_backup_path(broken), "wb") as target:
+        target.write(b"not a zip")
+    restore = admin.post(f"/api/backups/{auto['id']}/restore", json={})
+    assert restore.json["error"] == "Die Wiederherstellung muss bestätigt werden."
+
+    def listed(client):
+        backups = {item["backup_kind"]: item for item in client.get("/api/backups").json["backups"]}
+        return [(backups[kind]["created_by_display_name"], backups[kind]["comment"]) for kind in ("auto", "safety")], \
+            backups[None]["invalid_reason"]
+
+    assert listed(admin) == ([("Automatisch", "Tägliche automatische Sicherung"),
+                              ("Admin_De", "Vor dem Anlegen eines neuen Stundenplans")], "Die Datei ist kein ZIP-Archiv.")
+    assert listed(russian) == ([("Автоматически", "Ежедневная автокопия"),
+                                ("Admin_De", "Vor dem Anlegen eines neuen Stundenplans")], "Файл не является ZIP-архивом.")
+    with zipfile.ZipFile(backup_manager.get_backup_path(auto["id"])) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    assert (manifest["created_by_display_name"], manifest["comment"]) == ("Автоматически", "Ежедневная автокопия")

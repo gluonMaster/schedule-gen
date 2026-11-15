@@ -1,7 +1,8 @@
 """Backups and restore of the schedule database for the admin (/api/backups*).
 
 Nothing here stops the other users: a backup is a snapshot of the database, a restore
-is one transaction that raises the epoch (gear_xls.restore_manager).
+is one transaction that raises the epoch (gear_xls.restore_manager). The answers are in the
+language of the session (gear_xls/i18n/api.json).
 """
 import logging
 import os
@@ -9,7 +10,7 @@ import sqlite3
 
 from flask import Blueprint, jsonify, request, send_file
 
-from gear_xls import backup_manager, restore_manager
+from gear_xls import backup_manager, i18n, restore_manager
 from gear_xls.auth import current_user, login_required, role_required
 from gear_xls.storage.db import StorageError
 
@@ -19,6 +20,10 @@ bp = Blueprint("backups", __name__)
 
 def _error(code, message, status, **extra):
     return jsonify({"ok": False, "code": code, "error": message, **extra}), status
+
+
+def _text(key):
+    return i18n.t(key, i18n.session_lang())
 
 
 def _author():
@@ -75,7 +80,7 @@ def download_backup(backup_id):
     except backup_manager.BackupError as exc:
         return _error(exc.code, exc.message, exc.status_code)
     if not os.path.isfile(path):
-        return _error("BACKUP_NOT_FOUND", "Резервная копия не найдена.", 404)
+        return _error("BACKUP_NOT_FOUND", _text("api.backup.not_found"), 404)
     return send_file(path, as_attachment=True, download_name=os.path.basename(path), mimetype="application/zip")
 
 
@@ -86,7 +91,7 @@ def restore_backup(backup_id):
     data = request.get_json(silent=True)
     data = data if isinstance(data, dict) else {}
     if data.get("confirm") is not True:
-        return _error("CONFIRM_REQUIRED", "Восстановление нужно подтвердить.", 400)
+        return _error("CONFIRM_REQUIRED", _text("api.restore.confirm_required"), 400)
     try:
         result = restore_manager.restore_backup(
             backup_id, *_author(), allow_foreign_project=data.get("allow_foreign_project") is True)
@@ -96,6 +101,5 @@ def restore_backup(backup_id):
         raise  # 503 of the API's database handlers
     except Exception:
         logger.exception("Restore from %s failed", backup_id)
-        return _error("RESTORE_FAILED", "Восстановление не выполнено, база не изменена. Подробности — в логе сервера.",
-                      500)
+        return _error("RESTORE_FAILED", _text("api.restore.failed"), 500)
     return jsonify(result)

@@ -1,0 +1,54 @@
+{
+  "admin.backup.create": {"ru": "Создать резервную копию", "de": "Sicherung erstellen"},
+  "admin.backup.restore": {"ru": "Восстановить из резервной копии", "de": "Aus Sicherung wiederherstellen"},
+
+  "admin.backup.kind.manual": {"ru": "вручную", "de": "manuell"},
+  "admin.backup.kind.safety": {"ru": "страховочная (перед заменой данных)", "de": "Sicherheitskopie (vor dem Ersetzen der Daten)"},
+  "admin.backup.kind.uploaded": {"ru": "загружена из файла", "de": "aus Datei hochgeladen"},
+  "admin.backup.kind.auto": {"ru": "автоматическая (ежедневная)", "de": "automatisch (täglich)"},
+
+  "admin.backup.comment": {"ru": "Комментарий", "de": "Kommentar"},
+  "admin.backup.optional": {"ru": "Необязательно", "de": "Optional"},
+  "admin.backup.download_after": {"ru": "Скачать ZIP после создания", "de": "ZIP nach dem Erstellen herunterladen"},
+  "admin.backup.create_button": {"ru": "Создать копию", "de": "Erstellen"},
+  "admin.backup.creating": {"ru": "Создаётся резервная копия...", "de": "Sicherung wird erstellt..."},
+  "admin.backup.create_failed": {"ru": "Не удалось создать резервную копию.", "de": "Die Sicherung konnte nicht erstellt werden."},
+  "admin.backup.created": {"ru": "Резервная копия создана: {name}", "de": "Sicherung erstellt: {name}"},
+
+  "admin.backup.upload_button": {"ru": "Загрузить ZIP", "de": "ZIP hochladen"},
+  "admin.backup.restore_warning": {"ru": "Текущее расписание будет заменено данными выбранной копии. Перед заменой сервер сохранит страховочную копию. Остальные пользователи продолжат работу: их страницы перечитают данные.", "de": "Der aktuelle Stundenplan wird durch die Daten der gewählten Sicherung ersetzt. Vorher legt der Server eine Sicherheitskopie an. Die anderen Benutzer arbeiten weiter; ihre Seiten laden die Daten neu."},
+  "admin.backup.acknowledge": {"ru": "Я понимаю, что текущее состояние будет заменено", "de": "Mir ist bewusst, dass der aktuelle Stand ersetzt wird"},
+  "admin.backup.restore_button": {"ru": "Восстановить", "de": "Wiederherstellen"},
+
+  "admin.backup.list_loading": {"ru": "Загрузка списка копий...", "de": "Liste der Sicherungen wird geladen..."},
+  "admin.backup.loading": {"ru": "Загрузка...", "de": "Wird geladen..."},
+  "admin.backup.list_failed": {"ru": "Не удалось загрузить список копий.", "de": "Die Liste der Sicherungen konnte nicht geladen werden."},
+  "admin.backup.empty": {"ru": "Резервных копий на сервере пока нет.", "de": "Auf dem Server gibt es noch keine Sicherungen."},
+
+  "admin.backup.meta.date": {"ru": "Дата", "de": "Datum"},
+  "admin.backup.meta.author": {"ru": "Автор", "de": "Autor"},
+  "admin.backup.meta.kind": {"ru": "Тип", "de": "Art"},
+  "admin.backup.meta.size": {"ru": "Размер", "de": "Größe"},
+  "admin.backup.meta.contents": {"ru": "Содержимое", "de": "Inhalt"},
+  "admin.backup.meta.status": {"ru": "Статус", "de": "Status"},
+  "admin.backup.meta.original_file": {"ru": "Исходный файл", "de": "Ursprüngliche Datei"},
+  "admin.backup.contents": {"ru": "{lessons} занятий, {columns} явных колонок, {catalog} значений справочников", "de": "{lessons} Einträge, {columns} angelegte Spalten, {catalog} Listenwerte"},
+  "admin.backup.status.ok": {"ru": "можно восстановить", "de": "kann wiederhergestellt werden"},
+  "admin.backup.status.foreign": {"ru": "можно восстановить, создана в другом каталоге проекта", "de": "kann wiederhergestellt werden, wurde in einem anderen Projektverzeichnis erstellt"},
+  "admin.backup.status.invalid": {"ru": "нельзя восстановить: {reason}", "de": "kann nicht wiederhergestellt werden: {reason}"},
+  "admin.backup.status.check_error": {"ru": "ошибка проверки", "de": "Fehler bei der Prüfung"},
+
+  "admin.backup.choose_zip": {"ru": "Выберите ZIP-файл.", "de": "Wählen Sie eine ZIP-Datei."},
+  "admin.backup.uploading": {"ru": "Загрузка ZIP...", "de": "ZIP wird hochgeladen..."},
+  "admin.backup.upload_failed": {"ru": "Не удалось загрузить ZIP.", "de": "Das ZIP konnte nicht hochgeladen werden."},
+  "admin.backup.uploaded": {"ru": "Файл проверен и сохранён как резервная копия на сервере.", "de": "Die Datei wurde geprüft und als Sicherung auf dem Server gespeichert."},
+
+  "admin.backup.choose_valid": {"ru": "Выберите копию, которую можно восстановить.", "de": "Wählen Sie eine Sicherung, die wiederhergestellt werden kann."},
+  "admin.backup.restoring": {"ru": "Выполняется восстановление...", "de": "Wiederherstellung läuft..."},
+  "admin.backup.restore_failed": {"ru": "Не удалось выполнить восстановление.", "de": "Die Wiederherstellung konnte nicht ausgeführt werden."},
+  "admin.backup.restore_cancelled": {"ru": "Восстановление отменено.", "de": "Wiederherstellung abgebrochen."},
+  "admin.backup.restored": {"ru": "Восстановлено из копии от {date}. Прежнее состояние сохранено в страховочной копии {backup}.", "de": "Aus der Sicherung vom {date} wiederhergestellt. Der bisherige Stand ist in der Sicherheitskopie {backup} gesichert."},
+  "admin.backup.foreign_title": {"ru": "Копия из другого каталога проекта", "de": "Sicherung aus einem anderen Projektverzeichnis"},
+  "admin.backup.foreign_message": {"ru": "Резервная копия создана в другом каталоге проекта (например, в тестовой копии). Восстановить всё равно?", "de": "Die Sicherung wurde in einem anderen Projektverzeichnis erstellt (zum Beispiel in der Testkopie). Trotzdem wiederherstellen?"},
+  "admin.backup.foreign_confirm": {"ru": "Восстановить всё равно", "de": "Trotzdem wiederherstellen"}
+}

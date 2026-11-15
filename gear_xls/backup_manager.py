@@ -8,7 +8,11 @@ is taken (repository.replace_dataset with safety_backup) gets exactly the state 
 about to replace.
 
 Archives of the former format v1 (JSON, schedule.html and spiski) are listed as invalid
-and never restored from the interface; they are migrated offline (LEGACY_FORMAT_MESSAGE).
+and never restored from the interface; they are migrated offline (api.backup.legacy_format).
+
+Messages are in the language of the request's session (gear_xls/i18n/api.json), Russian
+outside a request (GUI, scripts). The daily copy is made by no one: the list shows its
+author and comment in the language of the reader, its manifest keeps the Russian ones.
 
 Kinds: manual, safety (right before a mass replacement), uploaded, auto (daily copy;
 only the last AUTO_BACKUPS_KEPT are kept, the other kinds are never deleted).
@@ -32,6 +36,7 @@ import zlib
 from datetime import date, datetime, timezone
 from typing import Any
 
+from gear_xls import i18n
 from gear_xls.runtime_paths import get_backup_dir, get_database_path, get_project_root_id
 from gear_xls.storage import repository
 from gear_xls.storage.db import (
@@ -61,12 +66,9 @@ MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 MAX_SINGLE_FILE_UNCOMPRESSED_BYTES = 25 * 1024 * 1024
 MAX_JSON_BYTES = 10 * 1024 * 1024
 
-LEGACY_FORMAT_MESSAGE = (
-    "Это резервная копия прежнего формата (v1: JSON, HTML и списки), из интерфейса она не "
-    "восстанавливается. Чтобы перенести её в базу, остановите Flask, разложите архив по проекту "
-    "(state/ → gear_xls/schedule_state, html/schedule.html → gear_xls/html_output, spiski/ → spiski) "
-    "и выполните миграцию gear_xls/scripts/migrate_to_sqlite.py."
-)
+
+def _t(key: str, **params: Any) -> str:
+    return i18n.t(key, i18n.session_lang(), **params)
 
 
 class BackupError(RuntimeError):
@@ -104,13 +106,13 @@ def _sha256(data: bytes) -> str:
 def normalize_comment(comment: object) -> str:
     normalized = str(comment or "").strip()
     if len(normalized) > MAX_COMMENT_CHARS:
-        raise BackupError(f"Комментарий длиннее {MAX_COMMENT_CHARS} символов.", code="COMMENT_TOO_LONG")
+        raise BackupError(_t("api.backup.comment_too_long", max=MAX_COMMENT_CHARS), code="COMMENT_TOO_LONG")
     return normalized
 
 
 def validate_backup_id(backup_id: object) -> str:
     if not isinstance(backup_id, str) or not BACKUP_ID_RE.fullmatch(backup_id):
-        raise _invalid("Неверный идентификатор резервной копии.", "INVALID_BACKUP_ID")
+        raise _invalid(_t("api.backup.invalid_id"), "INVALID_BACKUP_ID")
     return backup_id
 
 
@@ -119,14 +121,14 @@ def get_backup_path(backup_id: str, project_root: str | None = None) -> str:
     backup_dir = os.path.abspath(get_backup_dir(project_root))
     path = os.path.abspath(os.path.join(backup_dir, f"{backup_id}.zip"))
     if os.path.commonpath([backup_dir, path]) != backup_dir:
-        raise _invalid("Неверный идентификатор резервной копии.", "INVALID_BACKUP_ID")
+        raise _invalid(_t("api.backup.invalid_id"), "INVALID_BACKUP_ID")
     return path
 
 
 def _existing_backup_path(backup_id: str, project_root: str | None) -> str:
     path = get_backup_path(backup_id, project_root)
     if not os.path.isfile(path):
-        raise BackupError("Резервная копия не найдена.", code="BACKUP_NOT_FOUND", status_code=404)
+        raise BackupError(_t("api.backup.not_found"), code="BACKUP_NOT_FOUND", status_code=404)
     return path
 
 
@@ -137,7 +139,7 @@ def _allocate_backup_destination(backup_dir: str, moment: datetime) -> tuple[str
         candidate_path = os.path.join(backup_dir, f"{candidate_id}.zip")
         if not os.path.exists(candidate_path):
             return candidate_id, candidate_path
-    raise BackupError("Не удалось выбрать имя файла резервной копии.", code="BACKUP_FILENAME_COLLISION",
+    raise BackupError(_t("api.backup.filename_collision"), code="BACKUP_FILENAME_COLLISION",
                       status_code=500)
 
 
@@ -152,14 +154,14 @@ def _validate_zip_entry_info(info: zipfile.ZipInfo) -> None:
     unsafe = (not name or "\\" in name or name.startswith("/") or re.match(r"^[A-Za-z]:", name)
               or any(part in ("", ".", "..") for part in name.split("/")))
     if unsafe:
-        raise _invalid("Небезопасный путь в ZIP-архиве.", "UNSAFE_ZIP_ENTRY")
+        raise _invalid(_t("api.backup.unsafe_path"), "UNSAFE_ZIP_ENTRY")
     if info.flag_bits & 0x1:
-        raise _invalid("Зашифрованные ZIP-архивы не поддерживаются.", "ENCRYPTED_ZIP_ENTRY")
+        raise _invalid(_t("api.backup.encrypted"), "ENCRYPTED_ZIP_ENTRY")
     mode = (info.external_attr >> 16) & 0xFFFF
     if (stat.S_IFMT(mode) and not stat.S_ISREG(mode)) or info.is_dir():
-        raise _invalid("В ZIP-архиве допустимы только обычные файлы.", "UNSAFE_ZIP_ENTRY")
+        raise _invalid(_t("api.backup.not_regular_file"), "UNSAFE_ZIP_ENTRY")
     if info.file_size > _path_limit(name):
-        raise _invalid("Файл в ZIP-архиве слишком большой.", "ZIP_ENTRY_TOO_LARGE")
+        raise _invalid(_t("api.backup.entry_too_large"), "ZIP_ENTRY_TOO_LARGE")
 
 
 def _raw_zip_central_directory_names(path: str) -> list[bytes]:
@@ -198,59 +200,59 @@ def _raw_zip_central_directory_names(path: str) -> list[bytes]:
 def _load_zip_entries(path: str, names: tuple[str, ...] | None = None) -> dict[str, bytes]:
     """{path: bytes} of every entry (or only of names) after the safety checks of all entries."""
     if any(b"\\" in raw for raw in _raw_zip_central_directory_names(path)):
-        raise _invalid("Небезопасный путь в ZIP-архиве.", "UNSAFE_ZIP_ENTRY")
+        raise _invalid(_t("api.backup.unsafe_path"), "UNSAFE_ZIP_ENTRY")
     if not zipfile.is_zipfile(path):
-        raise _invalid("Файл не является ZIP-архивом.", "INVALID_BACKUP_ZIP")
+        raise _invalid(_t("api.backup.not_zip"), "INVALID_BACKUP_ZIP")
     try:
         with zipfile.ZipFile(path, "r") as archive:
             infos = archive.infolist()
             if not infos:
-                raise _invalid("ZIP-архив пуст.", "EMPTY_BACKUP_ZIP")
+                raise _invalid(_t("api.backup.zip_empty"), "EMPTY_BACKUP_ZIP")
             if len(infos) > MAX_ZIP_FILES:
-                raise _invalid("В ZIP-архиве слишком много файлов.", "TOO_MANY_ZIP_ENTRIES")
+                raise _invalid(_t("api.backup.too_many_files"), "TOO_MANY_ZIP_ENTRIES")
             seen: set[str] = set()
             total_size = 0
             entries: dict[str, bytes] = {}
             for info in infos:
                 _validate_zip_entry_info(info)
                 if info.filename in seen:
-                    raise _invalid("Повторяющийся файл в ZIP-архиве.", "DUPLICATE_ZIP_ENTRY")
+                    raise _invalid(_t("api.backup.duplicate_entry"), "DUPLICATE_ZIP_ENTRY")
                 seen.add(info.filename)
                 total_size += info.file_size
                 if total_size > MAX_UNCOMPRESSED_BYTES:
-                    raise _invalid("ZIP-архив слишком большой.", "ZIP_TOO_LARGE")
+                    raise _invalid(_t("api.backup.zip_too_large"), "ZIP_TOO_LARGE")
                 if names is not None and info.filename not in names:
                     continue
                 limit = _path_limit(info.filename)
                 with archive.open(info, "r") as handle:
                     data = handle.read(limit + 1)
                 if len(data) > limit:
-                    raise _invalid("Файл в ZIP-архиве слишком большой.", "ZIP_ENTRY_TOO_LARGE")
+                    raise _invalid(_t("api.backup.entry_too_large"), "ZIP_ENTRY_TOO_LARGE")
                 entries[info.filename] = data
             return entries
     except BackupError:
         raise
     except (zipfile.BadZipFile, zlib.error, OSError, RuntimeError, EOFError) as exc:
-        raise _invalid("ZIP-архив повреждён.", "INVALID_BACKUP_ZIP") from exc
+        raise _invalid(_t("api.backup.zip_corrupt"), "INVALID_BACKUP_ZIP") from exc
 
 
 def _parse_manifest(data: bytes) -> dict[str, Any]:
     try:
         manifest = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise _invalid("manifest.json не читается.", "INVALID_MANIFEST") from exc
+        raise _invalid(_t("api.backup.manifest_unreadable"), "INVALID_MANIFEST") from exc
     if not isinstance(manifest, dict):
-        raise _invalid("manifest.json должен быть объектом.", "INVALID_MANIFEST")
+        raise _invalid(_t("api.backup.manifest_not_object"), "INVALID_MANIFEST")
     return manifest
 
 
 def _check_format(manifest: dict[str, Any]) -> None:
     if manifest.get("schema") != BACKUP_SCHEMA:
-        raise _invalid("Это не резервная копия SchedGen.", "UNSUPPORTED_BACKUP_SCHEMA")
+        raise _invalid(_t("api.backup.not_schedgen"), "UNSUPPORTED_BACKUP_SCHEMA")
     if manifest.get("schema_version") == LEGACY_SCHEMA_VERSION:
-        raise _invalid(LEGACY_FORMAT_MESSAGE, "LEGACY_BACKUP_FORMAT")
+        raise _invalid(_t("api.backup.legacy_format"), "LEGACY_BACKUP_FORMAT")
     if manifest.get("schema_version") != BACKUP_SCHEMA_VERSION:
-        raise _invalid("Неизвестная версия формата резервной копии.", "UNSUPPORTED_BACKUP_SCHEMA_VERSION")
+        raise _invalid(_t("api.backup.unknown_format"), "UNSUPPORTED_BACKUP_SCHEMA_VERSION")
 
 
 def _is_count(value: object) -> bool:
@@ -261,20 +263,20 @@ def _check_archive(path: str) -> tuple[dict[str, Any], dict[str, bytes]]:
     """(manifest, entries) after the checks of the archive and its checksums, without opening the database."""
     entries = _load_zip_entries(path)
     if MANIFEST_PATH not in entries:
-        raise _invalid("В архиве нет manifest.json.", "BACKUP_FILE_MISSING")
+        raise _invalid(_t("api.backup.manifest_missing"), "BACKUP_FILE_MISSING")
     manifest = _parse_manifest(entries[MANIFEST_PATH])
     _check_format(manifest)
     if set(entries) != set(ARCHIVE_PATHS):
-        raise _invalid("Состав файлов архива не соответствует формату v2.", "UNEXPECTED_BACKUP_FILE")
+        raise _invalid(_t("api.backup.unexpected_files"), "UNEXPECTED_BACKUP_FILE")
     if manifest.get("backup_kind") not in BACKUP_KINDS:
-        raise _invalid("Неизвестный вид резервной копии.", "INVALID_MANIFEST")
+        raise _invalid(_t("api.backup.unknown_kind"), "INVALID_MANIFEST")
     if not all(_is_count(manifest.get(key)) for key in ("epoch", "data_version", "db_schema_version")):
-        raise _invalid("В манифесте нет эпохи, версии данных или версии схемы.", "INVALID_MANIFEST")
+        raise _invalid(_t("api.backup.manifest_incomplete"), "INVALID_MANIFEST")
     files = manifest.get("files")
     data = entries[DATABASE_PATH]
     expected = [{"path": DATABASE_PATH, "sha256": _sha256(data), "size": len(data)}]
     if not isinstance(files, list) or files != expected:
-        raise _invalid("Контрольная сумма или размер базы не совпадает с манифестом.", "CHECKSUM_MISMATCH")
+        raise _invalid(_t("api.backup.checksum"), "CHECKSUM_MISMATCH")
     return manifest, entries
 
 
@@ -291,7 +293,7 @@ def _peek_manifest(path: str) -> dict[str, Any] | None:
 def _snapshot(db_path: str, target: str) -> None:
     """Copy the database into target with the backup API in one step (one consistent read)."""
     if not os.path.isfile(db_path):
-        raise StorageError(f"База расписания не найдена: {db_path}")
+        raise StorageError(_t("api.backup.database_missing", path=db_path))
     source = sqlite3.connect(db_path, timeout=BUSY_TIMEOUT_MS / 1000)
     try:
         destination = sqlite3.connect(target)
@@ -315,11 +317,11 @@ def _inspect_database(path: str, *, strict: bool) -> tuple[dict[str, Any], dict[
         try:
             conn.row_factory = sqlite3.Row
             if integrity_check(conn) != ["ok"]:
-                raise _invalid("База в резервной копии повреждена (integrity_check).", "DATABASE_CORRUPT")
+                raise _invalid(_t("api.backup.database_corrupt"), "DATABASE_CORRUPT")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if not 1 <= version <= SCHEMA_VERSION:
-                raise _invalid(f"Версия схемы базы в копии (v{version}) не поддерживается этим кодом "
-                               f"(v1–v{SCHEMA_VERSION}).", "UNSUPPORTED_DATABASE_SCHEMA")
+                raise _invalid(_t("api.backup.schema_unsupported", version=version, latest=SCHEMA_VERSION),
+                               "UNSUPPORTED_DATABASE_SCHEMA")
             state = repository.read_state(conn)
             counts = repository.dataset_counts(conn)
         finally:
@@ -327,7 +329,7 @@ def _inspect_database(path: str, *, strict: bool) -> tuple[dict[str, Any], dict[
     except BackupError:
         raise
     except (sqlite3.Error, TypeError, ValueError, KeyError) as exc:
-        raise _invalid(f"База в резервной копии не читается: {exc}", "DATABASE_UNREADABLE") from exc
+        raise _invalid(_t("api.backup.database_unreadable", error=exc), "DATABASE_UNREADABLE") from exc
     info = {"db_schema_version": version, "epoch": state["epoch"], "data_version": state["data_version"],
             "counts": counts}
     if not strict:
@@ -335,7 +337,7 @@ def _inspect_database(path: str, *, strict: bool) -> tuple[dict[str, Any], dict[
     dataset, error = repository.prepare_dataset(
         {"lessons": state["lessons"], "columns": state["columns"], "catalog": state["catalog"]})
     if error:
-        raise _invalid(f"Данные резервной копии не проходят проверку: {error}", "INVALID_BACKUP_DATA")
+        raise _invalid(_t("api.backup.data_invalid", error=error), "INVALID_BACKUP_DATA")
     return info, dataset
 
 
@@ -346,7 +348,7 @@ def _check_database(manifest: dict[str, Any], data: bytes, work_dir: str) -> dic
         handle.write(data)
     info, dataset = _inspect_database(db_file, strict=True)
     if any(manifest.get(key) != value for key, value in info.items()):
-        raise _invalid("Манифест не соответствует базе в архиве.", "MANIFEST_MISMATCH")
+        raise _invalid(_t("api.backup.manifest_mismatch"), "MANIFEST_MISMATCH")
     return dataset
 
 
@@ -369,7 +371,7 @@ def create_backup(created_by: str, created_by_display_name: str, comment: object
     """Archive a snapshot of the database; the metadata of the new backup."""
     comment = normalize_comment(comment)
     if backup_kind not in CREATED_KINDS:
-        raise BackupError("Неизвестный вид резервной копии.", code="INVALID_BACKUP_KIND")
+        raise BackupError(_t("api.backup.unknown_kind"), code="INVALID_BACKUP_KIND")
     backup_dir = get_backup_dir(project_root)
     moment = _utc_now()
     with _work_dir(backup_dir) as work:
@@ -410,7 +412,7 @@ def safety_backup(created_by: str, created_by_display_name: str, comment: str, *
 
 def _copy_upload(file_stream, target: str) -> None:
     if file_stream is None:
-        raise _invalid("Файл не передан.", "MISSING_UPLOAD_FILE")
+        raise _invalid(_t("api.backup.upload_missing"), "MISSING_UPLOAD_FILE")
     total = 0
     with open(target, "wb") as handle:
         while True:
@@ -419,10 +421,10 @@ def _copy_upload(file_stream, target: str) -> None:
                 break
             total += len(chunk)
             if total > MAX_UPLOAD_BYTES:
-                raise BackupValidationError("Файл больше 50 МБ.", code="UPLOAD_TOO_LARGE", status_code=413)
+                raise BackupValidationError(_t("api.backup.upload_too_large"), code="UPLOAD_TOO_LARGE", status_code=413)
             handle.write(chunk)
     if total == 0:
-        raise _invalid("Загруженный файл пуст.", "EMPTY_UPLOAD_FILE")
+        raise _invalid(_t("api.backup.upload_empty"), "EMPTY_UPLOAD_FILE")
 
 
 def _original_filename(value: object) -> str:
@@ -467,6 +469,9 @@ def load_backup_dataset(backup_id: str, *, project_root: str | None = None) -> t
 def _metadata(backup_id: str, path: str, manifest: dict[str, Any] | None, *, project_root: str | None,
               invalid_reason: str | None = None) -> dict[str, Any]:
     manifest = manifest or {}
+    if manifest.get("backup_kind") == "auto" and manifest.get("created_by") == AUTO_AUTHOR:
+        manifest = dict(manifest, created_by_display_name=_t("api.backup.auto_author"),
+                        comment=_t("api.backup.auto_comment"))
     source_root_id = manifest.get("project_root_id")
     return {
         "id": backup_id,
@@ -511,7 +516,7 @@ def list_backups(project_root: str | None = None) -> list[dict[str, Any]]:
         except BackupError as exc:
             reason = exc.message
         if not BACKUP_ID_RE.fullmatch(backup_id):
-            reason = reason or "Неверное имя файла резервной копии."
+            reason = reason or _t("api.backup.bad_filename")
         backups.append(_metadata(backup_id, path, manifest or _peek_manifest(path), project_root=project_root,
                                  invalid_reason=reason))
     backups.sort(key=lambda item: item["filename"], reverse=True)
@@ -564,7 +569,8 @@ def ensure_daily_backup(today: date | None = None, *, project_root: str | None =
         with open_db(db_path) as conn:
             with write_transaction(conn):
                 if (get_meta(conn, "last_auto_backup") or {}).get("date") != day:
-                    backup = create_backup(AUTO_AUTHOR, "Автоматически", "Ежедневная автокопия", "auto",
+                    backup = create_backup(AUTO_AUTHOR, i18n.text("api.backup.auto_author", i18n.DEFAULT_LANG),
+                                           i18n.text("api.backup.auto_comment", i18n.DEFAULT_LANG), "auto",
                                            project_root=project_root)
                     set_meta(conn, "last_auto_backup",
                              {"date": day, "backup_id": backup["id"], "created_at": backup["created_at"]})
