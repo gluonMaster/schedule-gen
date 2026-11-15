@@ -13,6 +13,7 @@ from conftest import NEXT_DATE, lesson
 from gear_xls import backup_manager, schedule_view
 from gear_xls.storage import repository
 from gear_xls.storage.db import get_meta
+from gear_xls.storage.schema import SCHEMA_VERSION
 
 
 @pytest.fixture
@@ -86,7 +87,7 @@ def test_backup_is_a_consistent_snapshot_with_its_manifest(api, tmp_path):
                                            "epoch", "data_version", "db_schema_version")} == {
         "schema": "schedgen.web_editor_backup", "schema_version": 2, "backup_kind": "manual",
         "comment": "vor Ferien", "created_by": "admin_one", "epoch": 1, "data_version": state["data_version"],
-        "db_schema_version": 2}
+        "db_schema_version": SCHEMA_VERSION}
     assert manifest["counts"] == {"lessons": 4, "columns": 1, "catalog_items": 1, "lesson_types": {
         "group": 1, "individual": 1, "rental": 1, "trial": 1}}
     with zipfile.ZipFile(backup_manager.get_backup_path(backup["id"])) as archive:

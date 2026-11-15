@@ -48,7 +48,7 @@ from gear_xls.runtime_paths import (
 )
 
 from gear_xls import (
-    api_routes, backup_routes, editor_page, presence, rooms_report, rooms_routes, schedule_admin_routes,
+    access, api_routes, backup_routes, editor_page, presence, rooms_report, rooms_routes, schedule_admin_routes,
 )
 from gear_xls.auth import authenticate, current_user, get_or_create_secret_key, login_required
 
@@ -180,6 +180,7 @@ def login():
             session["login"] = user.get("login")
             session["display_name"] = user.get("display_name")
             session["role"] = user.get("role")
+            session["projects"] = access.session_projects(user)
             return redirect(url_for("schedule"))
         error_msg = "Неверный логин или пароль"
     return render_template_string(LOGIN_PAGE_TEMPLATE, error=error_msg)

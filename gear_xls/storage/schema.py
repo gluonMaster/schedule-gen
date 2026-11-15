@@ -5,7 +5,7 @@ by one: sqlite3.executescript() would commit the open transaction first.
 """
 import json
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 INITIAL_EPOCH = 1
 CATALOG_KEYS = ("subjects", "groups", "teachers", "rooms_Villa", "rooms_Kolibri")
 
@@ -90,6 +90,39 @@ _V2 = (
 )
 
 
+# v3: project bookings. lesson_type "project" with its project key and a comment; the booking
+# dates of rentals and projects share rental_dates. A CHECK cannot change either, so lessons is
+# rebuilt with its rows in rowid order (the order of read_state).
+_LESSON_COLUMNS_V2 = ("id, lesson_type, building, day, room, start_time, end_time, subject, teacher, "
+                      "students, color, trial_dates, rental_dates, metadata, version")
+_V3 = (
+    f"""CREATE TABLE lessons_v3 (
+        id TEXT PRIMARY KEY,
+        lesson_type TEXT NOT NULL
+            CHECK (lesson_type IN ('group', 'individual', 'nachhilfe', 'trial', 'rental', 'project')),
+        building TEXT NOT NULL CHECK (building <> ''),
+        day TEXT NOT NULL CHECK (day IN {_DAYS_SQL}),
+        room TEXT NOT NULL CHECK (room <> ''),
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL CHECK (end_time > start_time),
+        subject TEXT NOT NULL CHECK (subject <> ''),
+        teacher TEXT NOT NULL DEFAULT '',
+        students TEXT NOT NULL DEFAULT '',
+        color TEXT,
+        trial_dates TEXT CHECK ((lesson_type = 'trial') = (trial_dates IS NOT NULL)),
+        rental_dates TEXT CHECK ((lesson_type IN ('rental', 'project')) = (rental_dates IS NOT NULL)),
+        project TEXT CHECK ((lesson_type = 'project') = (project IS NOT NULL AND project <> '')),
+        comment TEXT NOT NULL DEFAULT '' CHECK (lesson_type = 'project' OR comment = ''),
+        metadata TEXT NOT NULL DEFAULT '{{}}',
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)
+    )""",
+    f"INSERT INTO lessons_v3 ({_LESSON_COLUMNS_V2}) SELECT {_LESSON_COLUMNS_V2} FROM lessons ORDER BY rowid",
+    "DROP TABLE lessons",
+    "ALTER TABLE lessons_v3 RENAME TO lessons",
+    "CREATE INDEX lessons_by_column ON lessons (building, day, room)",
+)
+
+
 def migrate_step(conn, version, now):
     """Bring the schema from version - 1 to version."""
     if version == 1:
@@ -106,5 +139,9 @@ def migrate_step(conn, version, now):
             conn.execute(statement)
         if last_seq:  # AUTOINCREMENT never reuses a number, also one of a row that is gone
             conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'change_log'", (last_seq[0],))
+        return
+    if version == 3:
+        for statement in _V3:
+            conn.execute(statement)
         return
     raise ValueError(f"No schema step to v{version}")

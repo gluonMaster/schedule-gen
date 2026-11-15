@@ -271,7 +271,7 @@ def run(mode, *, author, lesson_type_filter="all", project_root=None, run_comman
     data = snapshot.data
     log(f"Снимок базы: {len(data['records'])} занятий, версия данных {data['data_version']}, эпоха {data['epoch']}.")
     if snapshot.removed_trials:
-        log(f"Удалены просроченные пробные занятия: {len(snapshot.removed_trials)}.")
+        log(f"Удалены прошедшие пробные занятия и разовые брони: {len(snapshot.removed_trials)}.")
 
     warnings = []
     conflicts = conflict_lines(snapshot)

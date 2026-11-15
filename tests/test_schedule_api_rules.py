@@ -71,7 +71,7 @@ def test_trial_rules(schedule_api, updates, error):
 def test_sunday_only_for_trial_and_dated_rental(schedule_api, kind, role):
     response = create(schedule_api.client("user", role), lesson(kind, day="So"))
     assert response.status_code == 400
-    assert response.json["error"] == "В воскресенье возможны только пробные занятия и аренда."
+    assert response.json["error"] == "В воскресенье возможны только пробные занятия, аренда и брони проектов."
 
 
 def test_rental_keeps_id_type_and_metadata_through_changes(schedule_api):

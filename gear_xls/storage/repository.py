@@ -3,10 +3,12 @@
 Every public function takes an open connection (gear_xls.storage.db.connect) and
 runs exactly one transaction. Writes compare the epoch and the record version
 inside that transaction and append one change_log row per changed entity. The API
-passes the lesson types the author's role may touch (allowed_types); they are checked
-for the stored record and for its new state inside the same transaction. Roles and
-HTTP mapping belong to the API layer. prepare_dataset, dataset_counts (the mass
-replacement) and layer_revision are helpers without a transaction of their own. The mark
+passes what the author may touch (allowed: a set of lesson types or an object with
+permits(record), gear_xls.access); it is checked for the stored record and for its new
+state inside the same transaction. A write may also get an occupancy check that runs in
+the transaction (ROOM_OCCUPIED). Roles and HTTP mapping belong to the API layer.
+prepare_dataset, dataset_counts (the mass replacement) and layer_revision are helpers
+without a transaction of their own. The mark
 of the last publication lives in meta and is no change of the data (no journal row).
 """
 import json
@@ -27,12 +29,13 @@ EPOCH_CHANGED = "EPOCH_CHANGED"
 VALIDATION = "VALIDATION"
 COLUMN_CHANGED = "COLUMN_CHANGED"
 FORBIDDEN = "FORBIDDEN"
+ROOM_OCCUPIED = "ROOM_OCCUPIED"
 SYSTEM_AUTHOR = "system"
 LAST_PUBLICATION = "last_publication"
 # Provenance of an Excel export of this database (layer_revision).
 DB_REVISION_PREFIX = "db:"
 
-_LESSON_COLUMNS = LESSON_FIELDS + ("trial_dates", "rental_dates", "metadata", "version")
+_LESSON_COLUMNS = LESSON_FIELDS + ("trial_dates", "rental_dates", "project", "comment", "metadata", "version")
 _INSERT_LESSON = (
     f"INSERT INTO lessons ({', '.join(_LESSON_COLUMNS)}) "
     f"VALUES ({', '.join(':' + name for name in _LESSON_COLUMNS)})"
@@ -54,6 +57,8 @@ class WriteResult:
     changed_by: str | None = None
     changed_at: str | None = None
     data_version: int | None = None
+    # ROOM_OCCUPIED: the overlaps of the refused state (schedule_conflicts format).
+    details: object = None
 
     @property
     def ok(self):
@@ -81,7 +86,7 @@ def _log(conn, author, action, entity, entity_id, *, lesson_type=None, before=No
     return cursor.lastrowid
 
 
-def _refusal(conn, error, *, lesson_id=None, message=None, current=None):
+def _refusal(conn, error, *, lesson_id=None, message=None, current=None, details=None):
     row = None
     if lesson_id is not None:
         row = conn.execute(
@@ -90,7 +95,7 @@ def _refusal(conn, error, *, lesson_id=None, message=None, current=None):
             (lesson_id,),
         ).fetchone()
     return WriteResult(
-        error=error, message=message, current=current,
+        error=error, message=message, current=current, details=details,
         changed_by=row["author"] if row else None, changed_at=row["changed_at"] if row else None,
         data_version=_data_version(conn),
     )
@@ -117,8 +122,14 @@ def _is_version(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _forbidden(allowed_types, *lesson_types):
-    return allowed_types is not None and any(kind not in allowed_types for kind in lesson_types)
+def _forbidden(allowed, *records):
+    """True when allowed (None: no check) does not permit one of the records."""
+    if allowed is None:
+        return False
+    permits = getattr(allowed, "permits", None)
+    if permits is None:
+        return any(record["lesson_type"] not in allowed for record in records)
+    return not all(permits(record) for record in records)
 
 
 # --- Reading -----------------------------------------------------------------
@@ -216,27 +227,39 @@ def _select_catalog(conn):
 
 # --- Lessons -----------------------------------------------------------------
 
-def create_lesson(conn, lesson, *, author, epoch, today=None, allowed_types=None):
-    """New lesson with a server UUID and version 1."""
+def create_lesson(conn, lesson, *, author, epoch, today=None, allowed=None, occupancy=None):
+    """New lesson with a server UUID and version 1.
+
+    occupancy(lessons, before, after) -> overlaps: a non-empty answer refuses the write as
+    ROOM_OCCUPIED; it sees all stored lessons of this transaction (before is None here).
+    """
     with write_transaction(conn):
         if _epoch(conn) != epoch:
             return _refusal(conn, EPOCH_CHANGED)
         record, error = prepare_lesson(lesson)
-        if not error and _forbidden(allowed_types, record["lesson_type"]):
+        if not error and _forbidden(allowed, record):
             return _refusal(conn, FORBIDDEN)
-        if not error and lesson_rules.is_expired_trial(record, today or date.today()):
-            error = lesson_rules.TRIAL_EXPIRED_ERROR
+        if not error:
+            error = lesson_rules.expired_error(record, today or date.today())
         if error:
             return _refusal(conn, VALIDATION, message=error)
         record["id"] = str(uuid.uuid4())
+        if occupancy is not None:
+            overlaps = occupancy(_select_lessons(conn), None, record)
+            if overlaps:
+                return _refusal(conn, ROOM_OCCUPIED, details=overlaps)
         _insert_lesson(conn, record)
         record["version"] = 1
         seq = _log(conn, author, "create", "lesson", record["id"], lesson_type=record["lesson_type"], after=record)
     return WriteResult(value=record, data_version=seq)
 
 
-def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, today=None, allowed_types=None):
-    """Merge changed fields into the current record and store it as version + 1."""
+def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, today=None, allowed=None,
+                  occupancy=None):
+    """Merge changed fields into the current record and store it as version + 1.
+
+    occupancy: as in create_lesson, with the stored record as before; an unchanged save skips it.
+    """
     if not isinstance(changes, dict) or not _is_version(expected_version):
         return WriteResult(error=VALIDATION, message="changes and expected_version required")
     if "id" in changes or "version" in changes:
@@ -247,22 +270,31 @@ def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, 
         current = _get_lesson(conn, lesson_id)
         if current is None:
             return _refusal(conn, NOT_FOUND, lesson_id=lesson_id)
-        if _forbidden(allowed_types, current["lesson_type"]):
+        if _forbidden(allowed, current):
             return _refusal(conn, FORBIDDEN, current=current)
         if current["version"] != expected_version:
             return _refusal(conn, VERSION_CONFLICT, lesson_id=lesson_id, current=current)
-        record, error = prepare_lesson(dict(_without_version(current), **changes))
+        # The type rule comes first: a refused type change explains itself, not by the fields
+        # that only the old type has (a project key, booking dates).
+        new_type = changes.get("lesson_type", current["lesson_type"])
+        error = lesson_rules.type_change_error(
+            current["lesson_type"], new_type.strip() if isinstance(new_type, str) else new_type)
+        record = None
         if not error:
-            error = lesson_rules.type_change_error(current["lesson_type"], record["lesson_type"])
-        if not error and _forbidden(allowed_types, record["lesson_type"]):
+            record, error = prepare_lesson(dict(_without_version(current), **changes))
+        if not error and _forbidden(allowed, record):
             return _refusal(conn, FORBIDDEN, current=current)
-        if not error and lesson_rules.is_expired_trial(record, today or date.today()):
-            error = lesson_rules.TRIAL_EXPIRED_ERROR
+        if not error:
+            error = lesson_rules.expired_error(record, today or date.today())
         if error:
             return _refusal(conn, VALIDATION, lesson_id=lesson_id, message=error, current=current)
         record["id"] = lesson_id
         if record == _without_version(current):
             return WriteResult(value=current, data_version=_data_version(conn))
+        if occupancy is not None:
+            overlaps = occupancy(_select_lessons(conn), current, record)
+            if overlaps:
+                return _refusal(conn, ROOM_OCCUPIED, lesson_id=lesson_id, current=current, details=overlaps)
         record["version"] = current["version"] + 1
         conn.execute(_UPDATE_LESSON, dict(lesson_to_row(record), version=record["version"]))
         seq = _log(conn, author, "update", "lesson", lesson_id, lesson_type=record["lesson_type"],
@@ -270,7 +302,7 @@ def update_lesson(conn, lesson_id, changes, *, expected_version, author, epoch, 
     return WriteResult(value=record, data_version=seq)
 
 
-def delete_lesson(conn, lesson_id, *, expected_version, author, epoch, allowed_types=None):
+def delete_lesson(conn, lesson_id, *, expected_version, author, epoch, allowed=None):
     if not _is_version(expected_version):
         return WriteResult(error=VALIDATION, message="expected_version required")
     with write_transaction(conn):
@@ -279,7 +311,7 @@ def delete_lesson(conn, lesson_id, *, expected_version, author, epoch, allowed_t
         current = _get_lesson(conn, lesson_id)
         if current is None:
             return _refusal(conn, NOT_FOUND, lesson_id=lesson_id)
-        if _forbidden(allowed_types, current["lesson_type"]):
+        if _forbidden(allowed, current):
             return _refusal(conn, FORBIDDEN, current=current)
         if current["version"] != expected_version:
             return _refusal(conn, VERSION_CONFLICT, lesson_id=lesson_id, current=current)
@@ -295,7 +327,8 @@ def trial_cleanup_due(conn, min_interval):
 
 
 def prune_expired_trials(conn, *, today=None, author=SYSTEM_AUTHOR, min_interval=None):
-    """Delete every trial whose dates have all passed; value = removed ids.
+    """Delete every trial and dated project booking whose dates have all passed (rentals keep
+    their past dates); value = removed ids.
 
     With min_interval the cleanup is skipped (value None) unless trial_cleanup_due.
     The check runs inside the write transaction, so concurrent callers clean once.
@@ -304,11 +337,11 @@ def prune_expired_trials(conn, *, today=None, author=SYSTEM_AUTHOR, min_interval
     with write_transaction(conn):
         if min_interval is not None and not trial_cleanup_due(conn, min_interval):
             return WriteResult(value=None, data_version=_data_version(conn))
-        expired = [record for record in _select_lessons(conn, "WHERE lesson_type = 'trial'")
-                   if lesson_rules.is_expired_trial(record, today)]
+        expired = [record for record in _select_lessons(conn, "WHERE lesson_type IN ('trial', 'project')")
+                   if lesson_rules.is_expired(record, today)]
         for record in expired:
             conn.execute("DELETE FROM lessons WHERE id = ?", (record["id"],))
-            _log(conn, author, "delete", "lesson", record["id"], lesson_type="trial", before=record)
+            _log(conn, author, "delete", "lesson", record["id"], lesson_type=record["lesson_type"], before=record)
         set_meta(conn, "last_trial_cleanup_at", utc_now())
         return WriteResult(value=[record["id"] for record in expired], data_version=_data_version(conn))
 
@@ -352,11 +385,11 @@ def add_column(conn, building, day, room, *, author, epoch):
     return WriteResult(value={"column": column, "added": True}, data_version=seq)
 
 
-def delete_column(conn, building, day, room, *, expected_lessons, author, epoch, allowed_types=None):
+def delete_column(conn, building, day, room, *, expected_lessons, author, epoch, allowed=None):
     """Delete the explicit column and exactly the lessons the caller saw in it.
 
     expected_lessons: [{id, version}] of every lesson in the column. Any other
-    composition gives COLUMN_CHANGED, a lesson outside allowed_types FORBIDDEN, both
+    composition gives COLUMN_CHANGED, a lesson outside allowed FORBIDDEN, both
     with the current lessons; nothing is deleted then.
     """
     column, error = _normalize_column(building, day, room)
@@ -370,7 +403,7 @@ def delete_column(conn, building, day, room, *, expected_lessons, author, epoch,
         if _epoch(conn) != epoch:
             return _refusal(conn, EPOCH_CHANGED)
         lessons = _select_lessons(conn, "WHERE building = :building AND day = :day AND room = :room", column)
-        if _forbidden(allowed_types, *(record["lesson_type"] for record in lessons)):
+        if _forbidden(allowed, *lessons):
             return _refusal(conn, FORBIDDEN, current=lessons)
         if {(record["id"], record["version"]) for record in lessons} != expected:
             return _refusal(conn, COLUMN_CHANGED, current=lessons)

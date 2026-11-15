@@ -257,7 +257,7 @@ def test_group_row_against_the_rules_refuses_the_load(api):
     before = api.state()
     outcome, logs = load(export.path)
     assert not outcome.ok and "не проходят проверку (1)" in outcome.message
-    assert "В воскресенье возможны только пробные занятия и аренда." in outcome.details[0]
+    assert "В воскресенье возможны только пробные занятия, аренда и брони проектов." in outcome.details[0]
     assert api.state() == before and safety_backups(api) == []
 
 

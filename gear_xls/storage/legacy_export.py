@@ -60,6 +60,9 @@ def managed_block(record):
     for field in ("trial_dates", "rental_dates"):
         if field in record:
             block[field] = list(record[field])
+    if record["lesson_type"] == "project":
+        # The former files know no project bookings: the closest is a rental of the same room.
+        block["lesson_type"] = "rental"
     block["id"] = record["id"]
     return block
 

@@ -1,14 +1,17 @@
 """Room occupancy report (/rooms, /api/rooms/availability) from the schedule database.
 
 All lessons, configured rooms (catalogs rooms_Villa / rooms_Kolibri) come from one
-read transaction. Trials whose dates have all passed are left out without deleting
-them: the change feed cleans them up.
+read transaction. Trials and dated project bookings whose dates have all passed are left
+out without deleting them: the change feed cleans them up. A booking slot carries its
+project, its name and color (gear_xls.projects); the viewer (gear_xls.access) decides
+whether names of pupils are shown.
 """
 import re
 
+from gear_xls import projects as project_list
 from gear_xls import schedule_view
 from gear_xls.day_constants import DAY_TO_WEEKDAY
-from gear_xls.lesson_rules import is_expired_trial
+from gear_xls.lesson_rules import is_expired
 from gear_xls.runtime_paths import get_database_path
 from gear_xls.schedule_view import natural_key
 from gear_xls.storage import repository
@@ -45,37 +48,54 @@ def _format_time(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def compute_availability(state=None, today=None) -> dict:
-    """Occupied slots by building, day and room; state = repository.read_state() or None to read it."""
+def _slot(lesson, project_info):
+    slot = {
+        "start": lesson["start_time"],
+        "end": lesson["end_time"],
+        "subject": lesson["subject"],
+        "students": lesson["students"],
+        "teacher": lesson["teacher"],
+        "lesson_type": lesson["lesson_type"],
+        "rental_dates": list(lesson.get("rental_dates") or []),
+        "trial_dates": list(lesson.get("trial_dates") or []),
+    }
+    if lesson.get("students_hidden"):
+        slot["students_hidden"] = True
+    if lesson["lesson_type"] == "project":
+        # A project missing in projects.json is shown by its key, without a color.
+        info = project_info.get(lesson.get("project")) or {}
+        slot.update(project=lesson.get("project"), project_name=info.get("name") or lesson.get("project"),
+                    project_label=info.get("label") or lesson.get("project"), project_color=info.get("color"))
+    return slot
+
+
+def compute_availability(state=None, today=None, viewer=None, projects=None) -> dict:
+    """Occupied slots by building, day and room; state = repository.read_state() or None to read it.
+
+    viewer: the gear_xls.access.Access of the user (None: everything is shown); projects: the
+    project list (None: projects.json).
+    """
     if state is None:
         with open_db(get_database_path()) as conn:
             state = repository.read_state(conn)
     today = today or schedule_view.local_today()
+    project_info = project_list.by_key(projects)
     buildings, spans = {}, []
     for building, rooms in _configured_rooms(state["catalog"]).items():
         bucket = buildings.setdefault(building, {"rooms": set(), "days": {}})
         bucket["rooms"].update(rooms)
     for lesson in state["lessons"]:
-        if is_expired_trial(lesson, today):
+        if is_expired(lesson, today):
             continue
+        if viewer is not None:
+            lesson = viewer.view_lesson(lesson)
         building, day, room = lesson["building"], lesson["day"], lesson["room"]
         start_min, end_min = _parse_time(lesson["start_time"]), _parse_time(lesson["end_time"])
         spans.append((start_min, end_min))
         bucket = buildings.setdefault(building, {"rooms": set(), "days": {}})
         bucket["rooms"].add(room)
         room_slots = bucket["days"].setdefault(day, {}).setdefault(room, [])
-        room_slots.append(
-            {
-                "start": lesson["start_time"],
-                "end": lesson["end_time"],
-                "subject": lesson["subject"],
-                "students": lesson["students"],
-                "teacher": lesson["teacher"],
-                "lesson_type": lesson["lesson_type"],
-                "rental_dates": list(lesson.get("rental_dates") or []),
-                "trial_dates": list(lesson.get("trial_dates") or []),
-            }
-        )
+        room_slots.append(_slot(lesson, project_info))
     if spans:
         grid_start = min(start for start, _ in spans)
         grid_end = max(end for _, end in spans)

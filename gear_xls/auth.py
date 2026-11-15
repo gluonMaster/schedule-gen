@@ -101,8 +101,11 @@ def role_required(*roles):
 
 
 def current_user() -> dict:
+    """The session user; projects: keys of the project bookings a project_lead may change."""
+    projects = session.get("projects")
     return {
         "login": session.get("login"),
         "display_name": session.get("display_name"),
         "role": session.get("role"),
+        "projects": list(projects) if isinstance(projects, list) else [],
     }

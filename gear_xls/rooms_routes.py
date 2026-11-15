@@ -2,6 +2,7 @@ import json
 
 from flask import Blueprint, jsonify, make_response
 
+from gear_xls import access
 from gear_xls.asset_versions import asset_url
 
 
@@ -77,7 +78,7 @@ td.slot-free { background: #fff; }
   window.CURRENT_USER = {{ current_user }};
   window.USER_ROLE = {{ user_role }};
   window.DISPLAY_NAME = {{ display_name }};
-</script>
+{{ page_globals }}</script>
 <div id="rooms-controls">
   <label>Режим:
     <select id="search-mode">
@@ -156,7 +157,7 @@ def configure(login_required, current_user, rooms_report, page_template=None):
     @bp.route("/api/rooms/availability")
     @_login_required
     def api_rooms_availability():
-        return jsonify(_rooms_report.compute_availability())
+        return jsonify(_rooms_report.compute_availability(viewer=access.for_user(_current_user())))
 
     @bp.route("/rooms")
     @_login_required
@@ -166,6 +167,7 @@ def configure(login_required, current_user, rooms_report, page_template=None):
             _page_template.replace("{{ current_user }}", json.dumps(user["login"]))
             .replace("{{ user_role }}", json.dumps(user["role"]))
             .replace("{{ display_name }}", json.dumps(user["display_name"]))
+            .replace("{{ page_globals }}", access.page_globals(user))
             .replace("{{ nav_css }}", asset_url("static/nav.css"))
             .replace("{{ auth_ui_js }}", asset_url("static/auth_ui.js"))
             .replace("{{ rooms_report_js }}", asset_url("static/rooms_report.js"))

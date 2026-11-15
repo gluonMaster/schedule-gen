@@ -25,11 +25,15 @@ def _minutes(clock):
 
 
 class _Event:
-    """The attributes fixed_conflict_type reads, taken from one lesson record."""
+    """The attributes fixed_conflict_type reads, taken from one lesson record.
+
+    A project booking is a room booking like a rental: the rule gets it as a rental (only the
+    room counts, its dates are rental_dates), so rental_conflicts and the optimizer stay as they are.
+    """
 
     def __init__(self, lesson):
         self.id = lesson["id"]
-        self.lesson_type = lesson["lesson_type"]
+        self.lesson_type = "rental" if lesson["lesson_type"] == "project" else lesson["lesson_type"]
         self.building = lesson["building"]
         self.day = lesson["day"]
         self.start_time = lesson["start_time"]
@@ -39,7 +43,7 @@ class _Event:
         self.possible_rooms = [lesson["room"]]
         self.rental_dates = lesson.get("rental_dates") or []
         self.trial_dates = lesson.get("trial_dates") or []
-        # Same tokens as reader.ScheduleClass.get_groups; a rental has no groups.
+        # Same tokens as reader.ScheduleClass.get_groups; a rental (and a booking) has no groups.
         self._groups = [] if self.lesson_type == "rental" else group_names(lesson.get("students") or "")
 
     def get_groups(self):

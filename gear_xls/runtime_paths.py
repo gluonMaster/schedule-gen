@@ -223,6 +223,10 @@ def get_users_json_path(project_root: str | None = None) -> str:
     return os.path.join(get_config_dir(project_root), "users.json")
 
 
+def get_projects_json_path(project_root: str | None = None) -> str:
+    return os.path.join(get_config_dir(project_root), "projects.json")
+
+
 def get_secret_key_path(project_root: str | None = None) -> str:
     return os.path.join(get_config_dir(project_root), "secret_key.txt")
 

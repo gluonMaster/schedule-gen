@@ -7,7 +7,9 @@ original text as "detail".
 import re
 
 REFUSALS = {
-    "FORBIDDEN": "Недостаточно прав: ваша роль не может менять занятия этого типа.",
+    "FORBIDDEN": "Недостаточно прав: ваша роль не может менять эту запись (тип занятия или проект).",
+    "ROOM_OCCUPIED": "Аудитория в это время уже занята. Бронь не сохранена: выберите другое время "
+                     "или помещение.",
     "NOT_FOUND": "Запись уже удалена.",
     "VERSION_CONFLICT": "Запись уже изменил другой пользователь. Изменение не применено; "
                         "проверьте актуальное состояние и повторите, если нужно.",
@@ -16,7 +18,7 @@ REFUSALS = {
     "COLUMN_CHANGED": "Состав колонки изменился. Колонка не удалена; проверьте актуальное состояние.",
 }
 COLUMN_REFUSALS = {
-    "FORBIDDEN": "В колонке есть занятия, которые ваша роль не может удалять. Колонка не удалена.",
+    "FORBIDDEN": "В колонке есть занятия или брони, которые ваша роль не может удалять. Колонка не удалена.",
     "NOT_FOUND": "Колонка уже удалена.",
 }
 
@@ -24,13 +26,22 @@ _FIELDS = {
     "day": "день", "start_time": "начало", "end_time": "конец", "lesson_type": "тип занятия",
     "subject": "предмет", "room": "аудитория", "building": "здание", "teacher": "преподаватель",
     "students": "ученики", "rental_dates": "даты аренды", "trial_dates": "даты пробного занятия",
+    "booking_dates": "даты брони", "project": "проект", "comment": "комментарий",
 }
 _TEXTS = (
     (r"(?:changes and )?expected_version required", "Клиент не передал версию записи. Обновите страницу."),
     (r"(\w+) required", "Не заполнено поле «{0}»."),
     (r"Invalid lesson_type", "Неизвестный тип занятия."),
     (r"Invalid day", "Недопустимый день недели."),
-    (r"Sunday is allowed only for trial lessons", "В воскресенье возможны только пробные занятия и аренда."),
+    (r"Sunday is allowed only for trial lessons",
+     "В воскресенье возможны только пробные занятия, аренда и брони проектов."),
+    (r"Sunday booking must contain at least one date", "Бронь в воскресенье возможна только с датами."),
+    (r"booking_dates must include today or a future date", "Все даты брони уже прошли."),
+    (r"project invalid", "Недопустимый ключ проекта."),
+    (r"project is allowed only for project bookings", "Проект указывается только у брони проекта."),
+    (r"comment is allowed only for project bookings", "Комментарий бывает только у брони проекта."),
+    (r"comment too long", "Комментарий длиннее 1000 символов."),
+    (r"Project lesson_type cannot be changed", "Тип брони проекта менять нельзя."),
     (r"(\w+) must be a string", "Поле «{0}» должно быть текстом."),
     (r"(start_time|end_time) invalid", "Поле «{0}»: время должно быть в формате ЧЧ:ММ."),
     (r"end_time must be after start_time", "Конец занятия должен быть позже начала."),

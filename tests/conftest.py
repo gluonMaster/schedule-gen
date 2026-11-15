@@ -1,5 +1,6 @@
 """Shared fixture of the database API tests: Flask test client on a temporary project root."""
 import importlib
+import json
 import os
 import sys
 from contextlib import contextmanager
@@ -18,7 +19,13 @@ API_TODAY = date(2026, 10, 1)  # Thursday
 NEXT_DATE = {"Mo": "2026-10-05", "Di": "2026-10-06", "Mi": "2026-10-07", "Do": "2026-10-01",
              "Fr": "2026-10-02", "Sa": "2026-10-03", "So": "2026-10-04"}
 SUBJECTS = {"group": "Mathe", "individual": "Ind. Mathe", "nachhilfe": "Nachhilfe Deutsch",
-            "trial": "Probe Kunst", "rental": "Vermietung"}
+            "trial": "Probe Kunst", "rental": "Vermietung", "project": "Frauentreff"}
+# projects.json of the API fixture: name and color are what the pages and the room report show.
+TEST_PROJECTS = [
+    {"key": "frauentreff", "name": "Frauentreff", "color": "#c2185b"},
+    {"key": "sozialpaedagogik", "name": "Sozialpädagogik", "color": "#00897b", "label": "Sozialpäd."},
+    {"key": "mit-respekt", "name": "mit Respekt", "color": "#5e35b1"},
+]
 
 
 def lesson(kind="individual", **updates):
@@ -32,6 +39,8 @@ def lesson(kind="individual", **updates):
         record["trial_dates"] = [NEXT_DATE[record["day"]]]
     if kind == "rental":
         record.update(teacher="", students="Verein", rental_dates=[])
+    if kind == "project":
+        record.update(teacher="Leitung", students="Frauen", project="frauentreff", rental_dates=[], comment="")
     return {**record, **updates}
 
 
@@ -53,16 +62,20 @@ def schedule_api(tmp_path, monkeypatch):
     db_path = runtime_paths.get_database_path()
     os.makedirs(os.path.dirname(db_path))
     db.connect(db_path, create=True).close()
+    projects_path = runtime_paths.get_projects_json_path()
+    os.makedirs(os.path.dirname(projects_path), exist_ok=True)
+    with open(projects_path, "w", encoding="utf-8") as target:
+        json.dump({"projects": TEST_PROJECTS}, target, ensure_ascii=False)
 
     @contextmanager
     def conn():
         with db.open_db(db_path) as connection:
             yield connection
 
-    def client(login, role):
+    def client(login, role, projects=None):
         test_client = routes.app.test_client()
         with test_client.session_transaction() as session:
-            session.update(login=login, display_name=login.title(), role=role)
+            session.update(login=login, display_name=login.title(), role=role, projects=list(projects or []))
         return test_client
 
     def seed(record, today=API_TODAY):
@@ -80,4 +93,4 @@ def schedule_api(tmp_path, monkeypatch):
             return [dict(row) for row in connection.execute("SELECT * FROM change_log ORDER BY seq")]
 
     return SimpleNamespace(app=routes.app, db_path=db_path, conn=conn, client=client, seed=seed,
-                           state=state, journal=journal, repository=repository)
+                           state=state, journal=journal, repository=repository, projects_path=projects_path)

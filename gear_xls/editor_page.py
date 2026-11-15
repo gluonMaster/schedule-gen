@@ -11,7 +11,7 @@ import sqlite3
 
 from flask import make_response
 
-from gear_xls import schedule_view
+from gear_xls import access, schedule_view
 from gear_xls.asset_versions import asset_url
 from gear_xls.day_constants import WEB_EDITOR_DAYS
 from gear_xls.generators.html_coordinator import HTMLCoordinator
@@ -100,7 +100,8 @@ def render_page(snapshot, user):
         f"  window.CURRENT_USER = {_script_json(user['login'])};\n"
         f"  window.USER_ROLE = {_script_json(user['role'])};\n"
         f"  window.DISPLAY_NAME = {_script_json(user['display_name'])};\n"
-        "</script>\n"
+        + access.page_globals(user)
+        + "</script>\n"
         f'<link rel="stylesheet" href="{asset_url("static/nav.css")}">\n'
     )
     body_end = (
@@ -111,10 +112,12 @@ def render_page(snapshot, user):
 
 
 def schedule_page(user):
-    """Response of /schedule: the page of one consistent read of the database."""
+    """Response of /schedule: the page of one consistent read of the database, as this user
+    is shown it (gear_xls.access)."""
     try:
         with open_db(get_database_path()) as conn:
-            snapshot = schedule_view.snapshot(repository.read_state(conn), user["role"])
+            snapshot = access.for_user(user).view_payload(
+                schedule_view.snapshot(repository.read_state(conn), user["role"]))
     except (StorageError, sqlite3.OperationalError) as exc:
         logger.error("Schedule page unavailable: %s", exc)
         return make_response(UNAVAILABLE_PAGE, 503)

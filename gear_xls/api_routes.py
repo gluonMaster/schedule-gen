@@ -1,10 +1,13 @@
 """JSON API of the schedule editor on the SQLite database (gear_xls.storage).
 
 Every request opens its own connection. Each change is one repository transaction
-that checks the epoch, the record version and the lesson types of the author's role
-(lesson_rules.ROLE_ALLOWED_TYPES) before and after the change. Conflicts of the
-schedule are computed here, by gear_xls.schedule_conflicts; a save with conflicts is
-stored and the author gets them in the answer.
+that checks the epoch, the record version and the layer of the record (its lesson type
+and, for a project booking, its project; gear_xls.access) before and after the change.
+Conflicts of the schedule are computed here, by gear_xls.schedule_conflicts; a save with
+conflicts is stored and the author gets them in the answer. Only the roles of
+lesson_rules.STRICT_BOOKING_ROLES are refused instead (ROOM_OCCUPIED) when their save
+would create a new overlap. Answers to the roles of lesson_rules.HIDE_STUDENTS_ROLES carry
+no names of pupils.
 """
 import logging
 import sqlite3
@@ -12,7 +15,8 @@ from datetime import timedelta
 
 from flask import Blueprint, jsonify, make_response, request
 
-from gear_xls import backup_manager, lesson_rules, presence, schedule_conflicts, schedule_view
+from gear_xls import access as access_rules
+from gear_xls import backup_manager, lesson_rules, presence, projects, schedule_conflicts, schedule_view
 from gear_xls.api_messages import COLUMN_REFUSALS, REFUSALS, validation_message
 from gear_xls.auth import current_user, login_required
 from gear_xls.lesson_type_utils import infer_regular_type_from_subject
@@ -36,6 +40,7 @@ _STATUS = {
     repository.VERSION_CONFLICT: 409,
     repository.EPOCH_CHANGED: 409,
     repository.COLUMN_CHANGED: 409,
+    repository.ROOM_OCCUPIED: 409,
 }
 
 
@@ -59,13 +64,15 @@ def _forbidden():
     return _error("FORBIDDEN", REFUSALS["FORBIDDEN"], 403)
 
 
-def _refused(result, messages=None):
+def _refused(result, viewer, messages=None):
     """Error response of a refused repository write: current state and its last author if known."""
     if result.error == repository.VALIDATION:
         return _error("VALIDATION_ERROR", validation_message(result.message), 400, detail=result.message)
     extra = {}
     if result.current is not None:
-        extra["current"] = result.current
+        extra["current"] = viewer.view_current(result.current)
+    if result.details is not None:
+        extra["conflicts"] = result.details
     if result.changed_by:
         extra.update(changed_by=result.changed_by, changed_at=result.changed_at)
     message = (messages or {}).get(result.error) or REFUSALS[result.error]
@@ -88,16 +95,16 @@ def _query_int(name):
         return None
 
 
-def _role_types():
-    """Lesson types the session role may change, or None for viewer / unknown roles."""
-    role = current_user()["role"]
-    return lesson_rules.ROLE_ALLOWED_TYPES.get(role)
+def _viewer():
+    """The rights and the view of the session user (gear_xls.access)."""
+    return access_rules.for_user(current_user())
 
 
 def _write_request(*required):
-    """(types, body, epoch, None) for a write of an editing role, else (..., error response)."""
-    types = _role_types()
-    if types is None:
+    """(access, body, epoch, None) for a write of a user who may change something,
+    else (..., error response)."""
+    viewer = _viewer()
+    if not viewer.can_edit:
         return None, None, None, _forbidden()
     data = _body()
     epoch = _int(data.get("epoch")) if data is not None else None
@@ -106,17 +113,48 @@ def _write_request(*required):
     for name in required:
         if name not in data:
             return None, None, None, _bad_request(f"Не передано поле {name}.")
-    return types, data, epoch, None
+    return viewer, data, epoch, None
 
 
-def _saved_lesson(conn, result):
+def _saved_lesson(conn, result, viewer):
     lessons = repository.read_state(conn)["lessons"]
     return jsonify({
         "ok": True,
-        "lesson": result.value,
+        "lesson": viewer.view_lesson(result.value),
         "data_version": result.data_version,
         "conflicts_for_lesson": schedule_conflicts.conflicts_for(result.value, lessons, _today()),
     })
+
+
+def _other_ids(conflicts, own_id):
+    return {lesson_id for conflict in conflicts for lesson_id in conflict["ids"] if lesson_id != own_id}
+
+
+def _occupancy(viewer):
+    """The check of repository writes for STRICT_BOOKING_ROLES, None for the other roles.
+
+    A save is refused when the new state overlaps a lesson the stored state did not overlap;
+    an overlap that already existed (made by somebody else) does not block, e.g., a comment.
+    The answer of a refusal lists all overlaps of the new state.
+    """
+    if viewer.role not in lesson_rules.STRICT_BOOKING_ROLES:
+        return None
+    today = _today()
+
+    def new_overlaps(lessons, before, after):
+        found = schedule_conflicts.conflicts_for(after, lessons, today)
+        known = _other_ids(schedule_conflicts.conflicts_for(before, lessons, today), before["id"]) if before else set()
+        return found if _other_ids(found, after["id"]) - known else None
+
+    return new_overlaps
+
+
+def _unknown_project(key):
+    """The refusal of a booking for a project missing in projects.json, or None."""
+    if not isinstance(key, str) or not key.strip() or key.strip() in projects.project_keys():
+        return None
+    return _error("UNKNOWN_PROJECT", f"Проект «{key.strip()}» не найден в списке проектов. "
+                                     "Обновите страницу или обратитесь к администратору.", 400)
 
 
 def _cleanup_trials_if_due(conn):
@@ -128,7 +166,7 @@ def _cleanup_trials_if_due(conn):
         logger.warning("Expired trial cleanup postponed: %s", exc)
         return
     if result.value:
-        logger.info("Expired trial lessons removed: %s", ", ".join(result.value))
+        logger.info("Expired trial lessons and dated project bookings removed: %s", ", ".join(result.value))
 
 
 @bp.before_request
@@ -151,7 +189,8 @@ def make_daily_backup():
 def get_schedule():
     with _db() as conn:
         state = repository.read_state(conn)
-    return jsonify({"ok": True, **schedule_view.snapshot(state, current_user()["role"])})
+    snapshot = schedule_view.snapshot(state, current_user()["role"])
+    return jsonify({"ok": True, **_viewer().view_payload(snapshot)})
 
 
 @bp.route("/api/changes")
@@ -186,7 +225,7 @@ def get_changes():
         if feed["catalog_changed"]:
             payload["catalog"] = sorted_catalog(state["catalog"])
         payload["conflicts"] = schedule_conflicts.find_conflicts(state["lessons"], _today())
-    return jsonify(payload)
+    return jsonify(access_rules.for_user(user).view_payload(payload))
 
 
 # --- Lessons ----------------------------------------------------------------------
@@ -201,45 +240,55 @@ def _with_group_color(lesson):
 @bp.route("/api/lessons", methods=["POST"])
 @login_required
 def create_lesson():
-    types, data, epoch, error = _write_request("lesson")
+    viewer, data, epoch, error = _write_request("lesson")
     if error:
         return error
-    if not isinstance(data["lesson"], dict):
+    lesson = data["lesson"]
+    if not isinstance(lesson, dict):
         return _bad_request("Поле lesson должно быть объектом.")
+    if lesson.get("lesson_type") == "project":
+        refusal = _unknown_project(lesson.get("project"))
+        if refusal:
+            return refusal
     with _db() as conn:
         result = repository.create_lesson(
-            conn, _with_group_color(data["lesson"]), author=current_user()["login"], epoch=epoch,
-            today=_today(), allowed_types=types)
-        return _saved_lesson(conn, result) if result.ok else _refused(result)
+            conn, _with_group_color(lesson), author=current_user()["login"], epoch=epoch,
+            today=_today(), allowed=viewer, occupancy=_occupancy(viewer))
+        return _saved_lesson(conn, result, viewer) if result.ok else _refused(result, viewer)
 
 
 @bp.route("/api/lessons/<lesson_id>", methods=["PATCH"])
 @login_required
 def update_lesson(lesson_id):
-    types, data, epoch, error = _write_request("expected_version", "changes")
+    viewer, data, epoch, error = _write_request("expected_version", "changes")
     if error:
         return error
-    if not isinstance(data["changes"], dict):
+    changes = data["changes"]
+    if not isinstance(changes, dict):
         return _bad_request("Поле changes должно быть объектом.")
+    refusal = _unknown_project(changes.get("project"))  # a booking moves only to a known project
+    if refusal:
+        return refusal
     with _db() as conn:
         result = repository.update_lesson(
-            conn, lesson_id, data["changes"], expected_version=_int(data["expected_version"]),
-            author=current_user()["login"], epoch=epoch, today=_today(), allowed_types=types)
-        return _saved_lesson(conn, result) if result.ok else _refused(result)
+            conn, lesson_id, changes, expected_version=_int(data["expected_version"]),
+            author=current_user()["login"], epoch=epoch, today=_today(), allowed=viewer,
+            occupancy=_occupancy(viewer))
+        return _saved_lesson(conn, result, viewer) if result.ok else _refused(result, viewer)
 
 
 @bp.route("/api/lessons/<lesson_id>", methods=["DELETE"])
 @login_required
 def delete_lesson(lesson_id):
-    types, data, epoch, error = _write_request("expected_version")
+    viewer, data, epoch, error = _write_request("expected_version")
     if error:
         return error
     with _db() as conn:
         result = repository.delete_lesson(
             conn, lesson_id, expected_version=_int(data["expected_version"]),
-            author=current_user()["login"], epoch=epoch, allowed_types=types)
+            author=current_user()["login"], epoch=epoch, allowed=viewer)
     if not result.ok:
-        return _refused(result)
+        return _refused(result, viewer)
     return jsonify({"ok": True, "deleted_id": lesson_id, "data_version": result.data_version})
 
 
@@ -247,7 +296,7 @@ def delete_lesson(lesson_id):
 @login_required
 def convert_trial(lesson_id):
     """Trial -> individual / nachhilfe by its subject; Sunday stays a validation error."""
-    types, data, epoch, error = _write_request("expected_version")
+    viewer, data, epoch, error = _write_request("expected_version")
     if error:
         return error
     if current_user()["role"] not in CONVERT_ROLES:
@@ -261,8 +310,8 @@ def convert_trial(lesson_id):
         target = infer_regular_type_from_subject(current["subject"] if current else "")
         result = repository.update_lesson(
             conn, lesson_id, {"lesson_type": target}, expected_version=expected_version,
-            author=current_user()["login"], epoch=epoch, today=_today(), allowed_types=types)
-        return _saved_lesson(conn, result) if result.ok else _refused(result)
+            author=current_user()["login"], epoch=epoch, today=_today(), allowed=viewer)
+        return _saved_lesson(conn, result, viewer) if result.ok else _refused(result, viewer)
 
 
 # --- Columns ----------------------------------------------------------------------
@@ -274,20 +323,20 @@ def _column_place(data):
 @bp.route("/api/columns", methods=["POST"])
 @login_required
 def add_column():
-    _, data, epoch, error = _write_request()
+    viewer, data, epoch, error = _write_request()
     if error:
         return error
     with _db() as conn:
         result = repository.add_column(conn, *_column_place(data), author=current_user()["login"], epoch=epoch)
     if not result.ok:
-        return _refused(result)
+        return _refused(result, viewer)
     return jsonify({"ok": True, **result.value, "data_version": result.data_version})
 
 
 @bp.route("/api/columns", methods=["DELETE"])
 @login_required
 def delete_column():
-    types, data, epoch, error = _write_request("expected_lessons")
+    viewer, data, epoch, error = _write_request("expected_lessons")
     if error:
         return error
     if not isinstance(data["expected_lessons"], list):
@@ -295,9 +344,9 @@ def delete_column():
     with _db() as conn:
         result = repository.delete_column(
             conn, *_column_place(data), expected_lessons=data["expected_lessons"],
-            author=current_user()["login"], epoch=epoch, allowed_types=types)
+            author=current_user()["login"], epoch=epoch, allowed=viewer)
     if not result.ok:
-        return _refused(result, COLUMN_REFUSALS)
+        return _refused(result, viewer, COLUMN_REFUSALS)
     return jsonify({"ok": True, **result.value, "data_version": result.data_version})
 
 
@@ -306,7 +355,8 @@ def delete_column():
 @bp.route("/api/spiski/add", methods=["POST"])
 @login_required
 def add_spiski_item():
-    if _role_types() is None:
+    # Bookings never fill the catalogs, so the roles of bookings only add nothing.
+    if current_user()["role"] not in lesson_rules.CATALOG_ROLES:
         return jsonify({"error": "Forbidden", "code": "FORBIDDEN"}), 403
     data = _body() or {}
     key = str(data.get("key") or "").strip()
