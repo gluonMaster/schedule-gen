@@ -248,6 +248,14 @@ async function run() {
     await flush();
     assert.match(notice(), /удалено: автоочистка прошедших пробных занятий и разовых броней/);
     assert.equal(render.find('p3'), null);
+    // So does the conversion script (gear_xls/scripts/convert_to_project.py).
+    gestures.resizeStarted(render.find('p1'));
+    render.find('p1').setAttribute('data-row-span', '24');
+    answers.push({ status: 409, data: { ok: false, code: 'VERSION_CONFLICT', error: 'x', changed_by: 'migration',
+                                        changed_at: '2026-11-15T03:00:00+00:00', current: store.getLesson('p1') } });
+    gestures.resizeEnded(render.find('p1'));
+    await flush();
+    assert.match(notice(), /изменено: перенос записей в брони проектов/);
 
     // --- Card: right click, any role, any type -----------------------------------------------
     auth.setEditMode(false);

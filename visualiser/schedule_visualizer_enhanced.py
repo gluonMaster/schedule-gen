@@ -15,7 +15,8 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
 # Импортируем модули проекта
-from data_processor import load_data, load_snapshot, process_schedule_data, filter_by_lesson_type
+from data_processor import (load_data, load_snapshot, process_schedule_data, filter_by_lesson_type,
+                            exclude_project_bookings)
 from enhanced_layout_manager import EnhancedScheduleLayout
 from teacher_exporter import export_teacher_schedules
 from group_exporter import export_group_schedules
@@ -23,7 +24,7 @@ from enhanced_export_manager import EnhancedExportManager
 
 
 def main(excel_file_path, output_pdf_path, export_teachers=False, export_groups=False, export_html=False,
-         lesson_type_filter='all', input_json=None):
+         lesson_type_filter='all', input_json=None, html_variants=None):
     """
     Основная функция для генерации PDF с расписанием и дополнительными экспортами
 
@@ -35,19 +36,24 @@ def main(excel_file_path, output_pdf_path, export_teachers=False, export_groups=
         export_html (bool): Экспортировать в HTML формат
         input_json (str): Снимок базы (gear_xls.publication) вместо Excel-файла. PDF по
             преподавателям и группам из него не строятся: они читают листы T_/G_ оптимизатора
+        html_variants (tuple): (групповой HTML, полный HTML) вместо одного HTML по фильтру:
+            первый — как фильтр group, второй — все типы, включая аренду и брони проектов
+
+    PDF строится по фильтру и никогда не содержит броней проектов.
     """
     if input_json:
         print(f"Загрузка снимка базы из {input_json}...")
-        df = load_snapshot(input_json)
+        source_df = load_snapshot(input_json)
         export_teachers = export_groups = False
     else:
         print(f"Загрузка данных из {excel_file_path}...")
         # Загружаем данные из Excel-файла
-        df = load_data(excel_file_path)
-    df = filter_by_lesson_type(df, lesson_type_filter)
+        source_df = load_data(excel_file_path)
+    df = filter_by_lesson_type(source_df, lesson_type_filter)
 
     # Обрабатываем данные расписания; у снимка базы аудитории без префикса здания
-    days_of_week, schedule_by_day = process_schedule_data(df, strip_room_prefix=not input_json)
+    days_of_week, schedule_by_day = process_schedule_data(exclude_project_bookings(df),
+                                                          strip_room_prefix=not input_json)
 
     print(f"Дни недели в расписании: {', '.join(days_of_week)}")
     print(f"Всего занятий: {sum(len(schedule_by_day[day]) for day in days_of_week)}")
@@ -70,13 +76,19 @@ def main(excel_file_path, output_pdf_path, export_teachers=False, export_groups=
         group_files = export_group_schedules(excel_file_path, lesson_type_filter=lesson_type_filter)
         print(f"Создано расписаний групп: {len(group_files)}")
 
-    # Экспорт в HTML, если выбрано
+    # Экспорт в HTML, если выбрано: один по фильтру или групповой и полный
     if export_html:
-        export_manager = EnhancedExportManager(days_of_week, schedule_by_day)
-        html_path = os.path.splitext(output_pdf_path)[0] + ".html"
-        if not export_manager.export_to_html(html_path):
-            raise RuntimeError('HTML export failed; do not publish the previous artifact')
-        print(f"HTML-файл с расписанием создан: {html_path}")
+        if html_variants:
+            targets = [(html_variants[0], filter_by_lesson_type(source_df, 'group')),
+                       (html_variants[1], source_df)]
+        else:
+            targets = [(os.path.splitext(output_pdf_path)[0] + ".html", df)]
+        for html_path, html_df in targets:
+            html_days, html_schedule = process_schedule_data(html_df, strip_room_prefix=not input_json)
+            export_manager = EnhancedExportManager(html_days, html_schedule)
+            if not export_manager.export_to_html(html_path):
+                raise RuntimeError('HTML export failed; do not publish the previous artifact')
+            print(f"HTML-файл с расписанием создан: {html_path}")
 
 
 def create_pdf(layout_manager, output_path):

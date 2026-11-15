@@ -155,7 +155,7 @@ class ApplicationInterface:
             buttons_frame,
             "4. Предпросмотр из базы", self.publication_actions.preview,
             "4.1. Открыть PDF-визуализацию", self.app_actions.open_pdf_visualization,
-            "4.2. Открыть HTML-визуализацию", self.app_actions.open_html_visualization
+            "4.2. Открыть HTML-визуализацию", self.publication_actions.open_html
         )
 
         # Кнопки 7: новые предпочтения и публикация из базы

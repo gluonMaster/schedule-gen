@@ -24,6 +24,11 @@ if __name__ == "__main__":
         help='Database snapshot of gear_xls.publication instead of the Excel file; '
              'teacher and group PDFs are not built from it'
     )
+    parser.add_argument(
+        '--html-variants', nargs=2, metavar=('GROUP_HTML', 'FULL_HTML'),
+        help='Two HTML files instead of one by --lesson-type: group lessons only and all types '
+             '(publication_html of config.json); the PDF still follows --lesson-type'
+    )
     args = parser.parse_args()
 
     # Path to the Excel file with the schedule
@@ -39,11 +44,15 @@ if __name__ == "__main__":
 
     try:
         main(excel_file, pdf_file, export_teachers=True, export_groups=True, export_html=True,
-             lesson_type_filter=args.lesson_type, input_json=args.input_json)
+             lesson_type_filter=args.lesson_type, input_json=args.input_json,
+             html_variants=args.html_variants)
 
         print(f"\nРасписание успешно визуализировано с улучшениями:")
         print(f"1. Основное расписание: {pdf_file}")
-        print(f"2. HTML-версия: {os.path.splitext(pdf_file)[0] + '.html'}")
+        if args.html_variants:
+            print(f"2. HTML-версии: {args.html_variants[0]} (групповые), {args.html_variants[1]} (все типы)")
+        else:
+            print(f"2. HTML-версия: {os.path.splitext(pdf_file)[0] + '.html'}")
         if args.input_json:
             print("Расписания преподавателей и групп из снимка базы не строятся.")
         else:

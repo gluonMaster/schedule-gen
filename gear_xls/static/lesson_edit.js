@@ -60,6 +60,7 @@
     if (!login) return "другой пользователь";
     if (authUi() && login === authUi().currentUser()) return "вы";
     if (login === "system") return "автоочистка прошедших пробных занятий и разовых броней";
+    if (login === "migration") return "перенос записей в брони проектов";
     match = store().getPresence().filter(function (entry) {
       return entry.login === login;
     })[0];

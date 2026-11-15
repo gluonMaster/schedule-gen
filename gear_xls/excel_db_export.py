@@ -45,20 +45,25 @@ def export_row(lesson):
     """A database lesson as the row the browser sent to the former export.
 
     Group rows carry no block_id (their id stays in the database), managed rows their id.
+    A project booking is a rental row (the workbook, Modul1 and the optimizer know rentals as
+    fixed room bookings): its dates in rental_dates, the project key in block_metadata.project;
+    the comment stays in the database.
     """
     managed = lesson["lesson_type"] != "group"
+    booking = lesson["lesson_type"] == "project"
+    metadata = dict(lesson["metadata"], project=lesson["project"]) if booking else lesson["metadata"]
     return {
         "subject": lesson["subject"], "students": lesson["students"], "teacher": lesson["teacher"],
         "room": lesson["room"], "room_display": lesson["room"], "building": lesson["building"],
         "day": lesson["day"], "start_time": lesson["start_time"], "end_time": lesson["end_time"],
         "duration": _minutes(lesson["end_time"]) - _minutes(lesson["start_time"]),
         "color": lesson["color"] or "",
-        "lesson_type": lesson["lesson_type"],
+        "lesson_type": "rental" if booking else lesson["lesson_type"],
         "trial_dates": lesson.get("trial_dates") or [],
         "rental_dates": lesson.get("rental_dates") or [],
         "block_id": lesson["id"] if managed else "",
         "source_layer": "individual" if managed else "base",
-        "block_metadata": lesson["metadata"],
+        "block_metadata": metadata,
     }
 
 

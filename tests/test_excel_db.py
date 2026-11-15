@@ -173,6 +173,56 @@ def test_round_trip_through_the_optimizer_replaces_group_lessons(api, tmp_path):
     assert not outcome.ok and "изменились после экспорта" in outcome.message
 
 
+def test_project_bookings_go_out_as_fixed_rentals_and_come_back_without_differences(api, tmp_path):
+    weekly = api.seed(lesson("project", room="0.06", day="Di", start_time="12:00", end_time="15:00",
+                             comment="intern", metadata={"note": "Schlüssel"}))
+    dated = api.seed(lesson("project", project="sozialpaedagogik", subject="Elternabend", day="Do", room="1.03",
+                            teacher="", students="", rental_dates=["2026-10-08"], start_time="18:00",
+                            end_time="19:30"))
+    export = excel_db_export.export_workbook(author="admin_one")
+    rows = {row["block_id"]: row for row in excel_parser.parse_schedule(export.path).values()}
+    for booking in (weekly, dated):
+        row = rows[booking["id"]]
+        assert (row["lesson_type"], row["rental_dates"]) == ("rental", booking["rental_dates"])
+        assert row["block_metadata"] == dict(booking["metadata"], project=booking["project"])
+        # Read back, the row is the booking again (the comment stays in the database only).
+        back = excel_db_import.file_lesson(row)
+        assert essential(back) == essential(booking) and back["project"] == booking["project"]
+
+    # The Python equivalent of Modul1 gives the optimizer fixed room bookings, like rentals.
+    planning = tmp_path / "newpref.xlsx"
+    write_planning_boundary(export.path, planning)
+    from reader import ScheduleReader
+    classes = {item.block_id: item for item in ScheduleReader(str(planning)).read_excel()}
+    for booking in (weekly, dated):
+        item = classes[booking["id"]]
+        assert item.is_rental and item.fixed_start_time and item.resource_teacher == ""
+        assert item.possible_rooms == ["V" + booking["room"]] and item.rental_dates == booking["rental_dates"]
+
+    # The solver keeps them in place; button 3 reports no difference and leaves them unchanged.
+    optimized = optimize_schedule_workbook(export.path, tmp_path)
+    solved = {row["block_id"]: row for row in excel_parser.parse_schedule(optimized).values()}
+    assert {key: solved[dated["id"]][key] for key in ("lesson_type", "day", "start_time", "end_time", "rental_dates",
+                                                      "block_metadata")} == {
+        "lesson_type": "rental", "day": "Do", "start_time": "18:00", "end_time": "19:30",
+        "rental_dates": ["2026-10-08"], "block_metadata": {"project": "sozialpaedagogik"}}
+    before = by_type(api.state(), True)
+    outcome, logs = load(optimized)
+    assert outcome.ok and outcome.warnings == [], outcome.message
+    assert by_type(api.state(), True) == before
+
+
+def test_button_3_reports_a_changed_booking_as_a_booking(api):
+    booking = api.seed(lesson("project", room="0.06", day="Di", start_time="12:00", end_time="15:00"))
+    export = excel_db_export.export_workbook(author="admin_one")
+    with api.conn() as conn:
+        assert api.repository.update_lesson(conn, booking["id"], {"project": "mit-respekt", "start_time": "12:30"},
+                                            expected_version=1, author="editor_one", epoch=1).ok
+    outcome, logs = load(export.path)
+    assert outcome.ok and outcome.details == [
+        "в файле иначе: «Frauentreff» Di 12:30–15:00, Villa 0.06 — начало 12:30 → 12:00; проект mit-respekt → frauentreff"]
+
+
 @pytest.mark.skipif(not os.environ.get(PARITY_DB_ENV), reason=f"{PARITY_DB_ENV}: path to a closed database copy")
 def test_round_trip_on_database_copy(schedule_api, tmp_path):
     """Run with SCHEDGEN_PARITY_DB=<closed schedgen.sqlite3, e.g. migrated from current data>."""

@@ -60,8 +60,12 @@ _COLUMN_ORDER = [
 ]
 
 # Снимок базы для публикации (gear_xls.publication): записи в форме листа Schedule.
+# У брони проекта (тип project) ещё ключ, название, подпись и цвет проекта; даты — в rental_dates_json.
 SNAPSHOT_FORMAT = 'schedgen.publication_snapshot'
-SNAPSHOT_COLUMNS = _COLUMN_ORDER + ['rental_dates_json', 'block_id']
+PROJECT_COLUMNS = ['project', 'project_name', 'project_label', 'project_color']
+SNAPSHOT_COLUMNS = _COLUMN_ORDER + ['rental_dates_json', 'block_id'] + PROJECT_COLUMNS
+# Типы с датами в rental_dates_json.
+_RENTAL_DATE_TYPES = ('rental', 'project')
 
 
 def _normalize_columns(df):
@@ -203,10 +207,18 @@ def filter_by_lesson_type(df, lesson_type_filter='all'):
         return df
 
     if lesson_type_filter == 'non-group':
-        mask = effective_types.isin(('individual', 'nachhilfe', 'trial', 'rental'))
+        mask = effective_types.isin(('individual', 'nachhilfe', 'trial', 'rental', 'project'))
     else:
         mask = effective_types == lesson_type_filter
     return df[mask].reset_index(drop=True)
+
+
+def exclude_project_bookings(df):
+    """PDF: брони проектов не показываются никогда (они есть только в HTML)."""
+    effective_types = _effective_lesson_types(df)
+    if effective_types is None:
+        return df
+    return df[effective_types != 'project'].reset_index(drop=True)
 
 
 def filter_final_visualization_days(df):
@@ -276,9 +288,14 @@ def process_schedule_data(df, strip_room_prefix=True):
             for key in ('block_id', 'rental_dates_json', 'trial_dates_json'):
                 if key in day_schedule.columns:
                     lesson[key] = row[key]
-            for kind in ('rental', 'trial'):
-                if lesson.get('lesson_type') == kind:
-                    lesson[kind + '_dates'] = json.loads(lesson.get(kind + '_dates_json') or '[]')
+            lesson_type = lesson.get('lesson_type')
+            kind = 'rental' if lesson_type in _RENTAL_DATE_TYPES else lesson_type
+            if kind in ('rental', 'trial'):
+                lesson[kind + '_dates'] = json.loads(lesson.get(kind + '_dates_json') or '[]')
+            if lesson_type == 'project':
+                for key in PROJECT_COLUMNS:
+                    value = row[key] if key in day_schedule.columns else ''
+                    lesson[key] = '' if value is None or pd.isna(value) else str(value)
             lessons.append(lesson)
         
         schedule_by_day[day] = lessons

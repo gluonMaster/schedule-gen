@@ -25,26 +25,35 @@ FOOTER = re.compile(r'Создано: \d\d\.\d\d\.\d{4} \d\d:\d\d')
 PARITY_DB_ENV = "SCHEDGEN_PARITY_DB"
 
 
-def project(api, destination=None):
+def project(api, destination=None, html=None):
+    """config.json of the test root; html: the publication_html block (None: no block)."""
     root = Path(api.db_path).parents[2]
     (root / "visualiserTV").mkdir(exist_ok=True)
     config = {"auto_copy_enabled": destination is not None, "copy_destination_path": str(destination or "")}
+    if html is not None:
+        config[publication.HTML_CONFIG] = html
     (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
     return root
 
 
 class FakeVisualiser:
-    """run_command that checks the snapshot input and writes new outputs."""
+    """run_command that checks the snapshot input and writes new outputs (skip: names it leaves)."""
 
-    def __init__(self, returncode=0):
+    def __init__(self, returncode=0, skip=()):
         self.calls = []
         self.returncode = returncode
+        self.skip = skip
 
     def __call__(self, argv, cwd):
         self.calls.append((argv, cwd))
         data = json.loads((Path(cwd) / argv[argv.index("--input-json") + 1]).read_text(encoding="utf-8"))
         assert data["format"] == publication.SNAPSHOT_FORMAT
-        for name in publication.OUTPUTS[Path(cwd).name]:
+        names = list(publication.OUTPUTS[Path(cwd).name])
+        if "--html-variants" in argv:
+            names[1:] = argv[argv.index("--html-variants") + 1:][:2]
+        for name in names:
+            if name in self.skip:
+                continue
             path = Path(cwd) / name
             path.write_text(f"new {len(data['records'])}", encoding="utf-8")
             # A fresh mtime even within one tick of the clock (run() compares mtimes).
@@ -97,6 +106,30 @@ def test_snapshot_records_are_the_schedule_sheet_rows(schedule_api):
         "trial_dates_json": "", "rental_dates_json": '["2026-10-03"]', "block_id": rental["id"]}
     assert records[trial["id"]]["trial_dates_json"] == '["2026-10-08"]'
     assert snapshot.data["data_version"] == api.state()["data_version"] and snapshot.data["epoch"] == 1
+
+
+def test_snapshot_carries_bookings_with_dates_and_project(schedule_api):
+    api = schedule_api
+    dated = api.seed(lesson("project", project="sozialpaedagogik", subject="Elternabend", day="Do",
+                            rental_dates=["2026-10-08"], comment="nur intern"))
+    weekly = api.seed(lesson("project", room="0.06", day="Di", start_time="12:00", end_time="15:00"))
+    unknown = api.seed(lesson("project", project="alt-projekt", room="1.06"))
+    with api.conn() as conn:
+        snapshot = publication.take_snapshot(conn, author="admin_one", today=API_TODAY)
+    records = {record["block_id"]: record for record in snapshot.data["records"]}
+    assert records[dated["id"]] == {
+        "subject": "Elternabend", "group": "Frauen", "teacher": "Leitung", "room": "1.01", "building": "Villa",
+        "day": "Do", "start_time": "10:00", "end_time": "11:00", "duration": 60, "lesson_type": "project",
+        "trial_dates_json": "", "rental_dates_json": '["2026-10-08"]', "block_id": dated["id"],
+        "project": "sozialpaedagogik", "project_name": "Sozialpädagogik", "project_label": "Sozialpäd.",
+        "project_color": "#00897b"}  # the comment stays in the database
+    assert (records[weekly["id"]]["rental_dates_json"], records[weekly["id"]]["project_label"]) == ("[]", "Frauentreff")
+    assert {key: records[unknown["id"]][key] for key in ("project_name", "project_label", "project_color")} == {
+        "project_name": "alt-projekt", "project_label": "alt-projekt", "project_color": "#78909c"}
+    # TV gets no bookings; the conflicts still see every lesson.
+    with api.conn() as conn:
+        tv = publication.take_snapshot(conn, author="admin_one", today=API_TODAY, bookings=False)
+    assert tv.data["records"] == [] and len(tv.lessons) == 3
 
 
 def test_conflict_refuses_publication_and_no_file_changes(schedule_api, tmp_path, monkeypatch):
@@ -213,6 +246,126 @@ def test_tv_runs_on_its_own_snapshot_without_copy_or_mark(schedule_api):
     assert (root / "visualiserTV" / publication.SNAPSHOT_FILE).exists()
 
 
+def test_tv_snapshot_has_no_bookings_even_in_the_two_file_mode(schedule_api):
+    api = schedule_api
+    root = project(api, None, html={"two_files": True})
+    api.seed(lesson("group"))
+    api.seed(lesson("project", room="0.06"))
+    runner = FakeVisualiser()
+    outcome, logs = run(api, publication.TV, runner)
+    assert outcome.ok and "--html-variants" not in runner.calls[0][0]
+    snapshot = json.loads((root / "visualiserTV" / publication.SNAPSHOT_FILE).read_text(encoding="utf-8"))
+    assert [record["lesson_type"] for record in snapshot["records"]] == ["group"]
+
+
+# --- publication_html: a group HTML and a full HTML ---------------------------------------
+
+TWO_FILES = {"two_files": True, "group_file": "Gruppen.html", "full_file": "Alles.html"}
+TWO_OUTPUTS = (MAIN_OUTPUTS[0], publication.GROUP_HTML, publication.FULL_HTML)
+
+
+def test_two_file_mode_builds_three_files_and_copies_them_under_the_config_names(schedule_api, tmp_path):
+    api = schedule_api
+    destination = tmp_path / "onedrive"
+    destination.mkdir()
+    root = project(api, destination, html=TWO_FILES)
+    api.seed(lesson("group", room="K.07"))
+    api.seed(lesson("project", room="0.06"))
+    runner = FakeVisualiser()
+
+    outcome, logs = run(api, publication.PREVIEW, runner, lesson_type_filter="all")
+    assert outcome.ok and list(destination.iterdir()) == [] and mark(api) is None
+    assert runner.calls[0][0][-3:] == ["--html-variants", publication.GROUP_HTML, publication.FULL_HTML]
+    assert all((root / "visualiser" / name).read_text(encoding="utf-8") == "new 2" for name in TWO_OUTPUTS)
+    assert all(name in outcome.message for name in TWO_OUTPUTS)
+
+    outcome, logs = run(api, publication.PUBLISH, runner, lesson_type_filter="individual")
+    assert outcome.ok, outcome.message
+    # The PDF follows the GUI filter; the two HTML do not depend on it.
+    assert runner.calls[1][0][-4:] == ["individual", "--html-variants", publication.GROUP_HTML, publication.FULL_HTML]
+    assert sorted(path.name for path in destination.iterdir()) == ["Alles.html", "Gruppen.html", MAIN_OUTPUTS[0]]
+    assert "Файл скопирован: enhanced_schedule_visualization_all.html → Alles.html" in logs
+    assert mark(api)["lesson_type_filter"] == "individual"
+
+    # Defaults of the names; a full HTML the visualiser did not rewrite stops the publication.
+    project(api, destination, html={"two_files": True})
+    outcome, logs = run(api, publication.PUBLISH, FakeVisualiser(skip=(publication.FULL_HTML,)))
+    assert not outcome.ok and outcome.message.startswith(
+        f"Визуализатор не обновил файлы: {publication.FULL_HTML}") and "Stundenplan_Gruppen.html" not in {
+        path.name for path in destination.iterdir()}
+    outcome, logs = run(api, publication.PUBLISH, FakeVisualiser())
+    assert outcome.ok and {"Stundenplan_Gruppen.html", "Stundenplan_alle_Aktivitaeten.html"} <= {
+        path.name for path in destination.iterdir()}
+
+
+def test_failed_copy_in_the_two_file_mode_leaves_no_mark(schedule_api, tmp_path):
+    api = schedule_api
+    project(api, tmp_path / "missing", html=TWO_FILES)
+    api.seed(lesson("group"))
+    outcome, logs = run(api, publication.PUBLISH, FakeVisualiser())
+    assert not outcome.ok and "не скопированы" in outcome.message and mark(api) is None
+
+
+@pytest.mark.parametrize("html", [None, {"two_files": False, "group_file": "Gruppen.html"}])
+def test_without_the_option_one_html_of_the_filter_as_before(schedule_api, tmp_path, html):
+    api = schedule_api
+    destination = tmp_path / "onedrive"
+    destination.mkdir()
+    root = project(api, destination, html=html)
+    api.seed(lesson("group"))
+    runner = FakeVisualiser()
+    outcome, logs = run(api, publication.PUBLISH, runner, lesson_type_filter="non-group")
+    assert outcome.ok
+    assert runner.calls[0][0] == ["-X", "utf8", "-u", "example_usage_enhanced.py", "--input-json",
+                                  "schedule_snapshot.json", "--lesson-type", "non-group"]
+    assert sorted(path.name for path in destination.iterdir()) == sorted(MAIN_OUTPUTS)
+    assert publication.html_files(publication.read_html_settings(str(root))) == [MAIN_OUTPUTS[1]]
+
+
+@pytest.mark.parametrize("html, error", [
+    ({"two_files": "yes"}, "two_files"),
+    ({"two_files": True, "full_file": "..\\Alles.html"}, "full_file"),
+    ({"two_files": True, "group_file": "Gruppen.htm"}, "group_file"),
+    ({"two_files": True, "group_file": "A.html", "full_file": "a.HTML"}, "разные имена"),
+    (["two_files"], "объектом"),
+])
+def test_malformed_option_refuses_before_the_visualiser(schedule_api, html, error):
+    api = schedule_api
+    project(api, None, html=html)
+    api.seed(lesson("group"))
+    runner = FakeVisualiser()
+    outcome, logs = run(api, publication.PREVIEW, runner)
+    assert not outcome.ok and outcome.message.startswith("config.json не прочитан") and error in outcome.message
+    assert runner.calls == []
+
+
+def test_button_4_2_opens_both_html_of_the_two_file_mode(schedule_api, monkeypatch):
+    from types import SimpleNamespace
+    from gui_services import publication_actions
+
+    root = project(schedule_api, None, html=TWO_FILES)
+    opened = []
+    monkeypatch.setattr(publication_actions.FileManager, "open_web_file",
+                        lambda path, description: opened.append(path) or True)
+    app = SimpleNamespace(_check_directory=lambda: True, get_program_directory=lambda: str(root),
+                          log_action=lambda message: None)
+    publication_actions.PublicationActions(app).open_html()
+    assert opened == [os.path.join(str(root), "visualiser", name)
+                      for name in (publication.GROUP_HTML, publication.FULL_HTML)]
+    project(schedule_api, None)
+    opened.clear()
+    publication_actions.PublicationActions(app).open_html()
+    assert opened == [os.path.join(str(root), "visualiser", MAIN_OUTPUTS[1])]
+
+
+def test_two_file_mode_checks_the_group_html_whatever_the_filter(schedule_api):
+    api = schedule_api
+    project(api, None, html=TWO_FILES)
+    api.seed(lesson("group", teacher=""))
+    outcome, logs = run(api, publication.PREVIEW, FakeVisualiser(), lesson_type_filter="individual")
+    assert not outcome.ok and outcome.details == ["Mo 10:00–11:00, Villa 1.01, «Mathe»: не заполнено — преподаватель"]
+
+
 @pytest.mark.parametrize("package", ["visualiser", "visualiserTV"])
 def test_visualiser_reads_snapshot_with_rooms_unchanged(tmp_path, package):
     processor = importlib.import_module(package + ".data_processor")
@@ -255,12 +408,12 @@ def export_record(lesson_record):
     }
 
 
-def run_visualiser_cli(work, *args):
+def run_visualiser_cli(work, *args, html=MAIN_OUTPUTS[1]):
     result = subprocess.run(
         [sys.executable, "-X", "utf8", str(ROOT / "visualiser" / "example_usage_enhanced.py"), *args],
         cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
-    return (work / "enhanced_schedule_visualization.html").read_text(encoding="utf-8")
+    return (work / html).read_text(encoding="utf-8")
 
 
 def by_day(processed):
@@ -321,6 +474,56 @@ def test_parity_with_former_path_on_fixture(schedule_api, tmp_path):
     days, ids = assert_parity(snapshot, tmp_path)
     assert ("Mathe", "2A", "Lehrer A", "K.07", "Villa", "Mo", "10:00", "10:45", "group") in days["Mo"]
     assert len(ids) == 4
+
+
+def test_real_visualiser_builds_group_and_full_html_and_a_pdf_without_bookings(schedule_api, tmp_path):
+    api = schedule_api
+    for item in [
+        lesson("group", room="K.07", subject="Mathe", teacher="Lehrer A", students="2A", end_time="10:45"),
+        lesson("group", room="2.05", day="Di", subject="Kunst", teacher="Lehrer B", students="Kunst Di 3A"),
+        lesson("group", building="Kolibri", room="0.07", day="Mi", subject="English", teacher="Lehrerin E",
+               students="Der Kurs befindet sich in der Planung 1", start_time="16:00", end_time="17:00"),
+        lesson("individual", room="2.04", day="Mi", subject="Ind. Gitarre", start_time="14:30", end_time="15:15"),
+        lesson("rental", building="Kolibri", room="0.01", start_time="19:00", end_time="21:00"),
+        lesson("rental", room="K.08", day="Sa", rental_dates=["2027-01-02", "2027-01-09"], start_time="10:30",
+               end_time="11:00"),
+        lesson("project", room="0.06", day="Di", start_time="12:00", end_time="15:00", comment="geheim"),
+        lesson("project", project="sozialpaedagogik", subject="Elternabend", day="Do", room="1.03",
+               rental_dates=["2026-10-08"], start_time="18:00", end_time="19:30"),
+    ]:
+        api.seed(item)
+    with api.conn() as conn:
+        snapshot = publication.take_snapshot(conn, author="test", today=API_TODAY)
+    single, variants = tmp_path / "single", tmp_path / "variants"
+    for work in (single, variants):
+        work.mkdir()
+        publication.write_snapshot(snapshot.data, str(work / publication.SNAPSHOT_FILE))
+    before = run_visualiser_cli(single, "--input-json", publication.SNAPSHOT_FILE, "--lesson-type", "group")
+    groups = run_visualiser_cli(variants, "--input-json", publication.SNAPSHOT_FILE, "--lesson-type", "all",
+                                "--html-variants", publication.GROUP_HTML, publication.FULL_HTML,
+                                html=publication.GROUP_HTML)
+    full = (variants / publication.FULL_HTML).read_text(encoding="utf-8")
+    assert not (variants / MAIN_OUTPUTS[1]).exists()
+
+    # The group HTML is the one of the filter "group", with the same trial-intake catalog.
+    assert FOOTER.sub("", groups) == FOOTER.sub("", before)
+    assert catalog_ids(groups) == catalog_ids(before) and len(catalog_ids(groups)) == 3
+    assert "lesson-booking" not in groups and "lesson-dates" not in groups
+
+    # The full HTML: every type, bookings in the project color with the name (searched), dates.
+    assert len(re.findall(r'class="lesson-block"', full)) == 8 and full.count('data-lesson-type="project"') == 2
+    assert ('<div class="lesson-subject lesson-booking"><span class="lesson-project" title="Projekt / Проект: '
+            'Sozialpädagogik">Sozialpädagogik</span><span class="lesson-booking-title">Elternabend</span></div>') in full
+    assert 'data-project="frauentreff" style="background-color: #f4d5e1; border-color: #c2185b;' in full
+    assert "📅 08.10.2026</div>" in full and "📅 02.01., 09.01.2027</div>" in full
+    assert "geheim" not in full  # comments stay in the editor
+    assert catalog_ids(full) == catalog_ids(groups)
+
+    # The PDF follows the filter "all" but never shows bookings.
+    pypdf = pytest.importorskip("pypdf", reason="pypdf reads the PDF text")
+    text = " ".join(page.extract_text() for page in pypdf.PdfReader(str(variants / MAIN_OUTPUTS[0])).pages)
+    assert "Vermietung" in text and "Gitarre" in text
+    assert "Elternabend" not in text and "Frauentreff" not in text and "Leitung" not in text
 
 
 @pytest.mark.skipif(not os.environ.get(PARITY_DB_ENV), reason=f"{PARITY_DB_ENV}: path to a closed database copy")

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from datetime import datetime
 from lesson_label_utils import class_age_label, get_lesson_type, label_text_or_empty, should_show_subject_line
 from planned_lessons import planned_display_group, trial_intake_link_html
+from booking_html import booking_styles, dates_lines, is_booking, project_block_html
 
 ORGANIZATION_NAME = 'Kinder- und Elternzentrum "KOLIBRI" e.V.'
 WEEKDAYS = {day: index for index, day in enumerate(('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'), 1)}
@@ -357,6 +358,7 @@ class HtmlExportMixin:
                 font-style: italic;
             }
             ''')
+            html.extend(booking_styles(self.schedule_by_day))
             html.append('    </style>')
             html.append('</head>')
             html.append('<body>')
@@ -566,6 +568,8 @@ class HtmlExportMixin:
         # Генерируем HTML для одного блока занятия
         if lesson.get('hidden') or lesson.get('internal') or lesson.get('public') is False:
             return ''
+        if is_booking(lesson):
+            return project_block_html(lesson)
         model = catalog_lesson(lesson, day)
         if model:
             if catalog is not None:
@@ -662,6 +666,7 @@ class HtmlExportMixin:
         # Формируем HTML для блока занятия с улучшенным дизайном
         block_html.append(f'            <div class="lesson-block" {data_attributes} style="background-color: {bg_color}; border-color: {border_color}; color: {text_color};{cta_style}">')
         block_html.append(f'                <div class="lesson-time">{start_time}-{end_time}</div>')
+        block_html.extend(dates_lines(lesson))
         if should_show_subject_line(lesson):
             subject_html = html_lib.escape(subject_val, quote=True)
             block_html.append(f'                <div class="lesson-subject">{subject_html}</div>')

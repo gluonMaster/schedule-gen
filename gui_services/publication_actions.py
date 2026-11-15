@@ -1,15 +1,19 @@
-"""GUI buttons 4, 7 and 8: preview, publication and TV visualiser from the database.
+"""GUI buttons 4, 4.2, 7 and 8: preview, the HTML, publication and TV visualiser from the database.
 
 The steps are gear_xls.publication.run, the same as the CLI publish_from_db.py; this module
 only runs them off the Tk thread, sends the visualiser output to the log and shows the result.
+Button 4.2 opens the HTML of the last run: one, or both of publication_html.two_files.
 """
 import getpass
+import os
 import subprocess
 import threading
 import tkinter as tk
 from tkinter import messagebox
 
 from gear_xls import publication
+
+from .file_manager import FileManager
 
 
 class PublicationActions:
@@ -33,6 +37,21 @@ class PublicationActions:
 
     def run_tv(self):
         self._start(publication.TV)
+
+    def open_html(self):
+        """Button 4.2: the HTML in visualiser/, both in the two-file mode of config.json."""
+        if not self.app._check_directory():
+            return
+        root = self.app.get_program_directory()
+        try:
+            settings = publication.read_html_settings(root)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Ошибка", f"config.json не прочитан: {exc}")
+            return
+        for name in publication.html_files(settings):
+            path = os.path.join(root, "visualiser", name)
+            if FileManager.open_web_file(path, "HTML-визуализацию"):
+                self.app.log_action(f"Открыт файл: {path}")
 
     def _start(self, mode):
         if not self.app._check_directory():

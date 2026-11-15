@@ -12,7 +12,8 @@
      empty group layer, i.e. after «Новое расписание» (the rule of rental-fix);
    - snapshot_scope = partial: refused.
 4. Managed rows are never applied: the database is their source. Their differences
-   from the database go to the report.
+   from the database go to the report; a project booking comes back as a rental row with
+   block_metadata.project (file_lesson) and is compared as the booking.
 5. One transaction (gear_xls.group_replacement): the provenance is checked again inside
    it, then a safety backup; the epoch grows.
 6. Report: numbers, differences of managed lessons, conflicts after the load.
@@ -25,7 +26,7 @@ from gear_xls.api_messages import validation_message
 from gear_xls.group_replacement import (
     OPTIMIZER_RESULT_REASON, ReplacementRefused, group_count, replace_group_lessons, summary,
 )
-from gear_xls.lesson_rules import MANAGED_TYPES
+from gear_xls.lesson_rules import BOOKING_TYPES, MANAGED_TYPES, PROJECT_KEY_PATTERN
 from gear_xls.publication import Outcome
 from gear_xls.room_name_utils import normalize_room_name
 from gear_xls.runtime_paths import get_database_path
@@ -52,6 +53,7 @@ COMPARED_FIELDS = (
     ("lesson_type", "тип"), ("building", "здание"), ("day", "день"), ("room", "аудитория"),
     ("start_time", "начало"), ("end_time", "конец"), ("subject", "название"), ("teacher", "преподаватель"),
     ("students", "ученики"), ("trial_dates", "даты пробного"), ("rental_dates", "даты аренды"),
+    ("project", "проект"),
 )
 SHOWN_LINES = 10
 
@@ -69,11 +71,24 @@ def describe(lesson):
             f"{lesson['building']} {lesson['room']}")
 
 
+def _booking_project(row):
+    """The project key of a rental row that is a project booking (excel_db_export.export_row)."""
+    key = (row.get("block_metadata") or {}).get("project")
+    if row["lesson_type"] == "rental" and isinstance(key, str) and PROJECT_KEY_PATTERN.fullmatch(key):
+        return key
+    return None
+
+
 def file_lesson(row):
-    """A parsed Schedule row as a database lesson without id and version."""
+    """A parsed Schedule row as a database lesson without id and version; a rental row with
+    block_metadata.project is the project booking it was exported from."""
     building = _text(row["building"])
+    project = _booking_project(row)
+    metadata = row.get("block_metadata") or {}
+    if project:
+        metadata = {key: value for key, value in metadata.items() if key != "project"}
     lesson = {
-        "lesson_type": row["lesson_type"],
+        "lesson_type": "project" if project else row["lesson_type"],
         "building": building,
         "day": _text(row["day"]),
         "room": normalize_room_name(_text(row["room"]), building),
@@ -83,12 +98,14 @@ def file_lesson(row):
         "teacher": _text(row["teacher"]),
         "students": _text(row["students"]),
         "color": _text(row.get("color")) or None,
-        "metadata": row.get("block_metadata") or {},
+        "metadata": metadata,
     }
     if lesson["lesson_type"] == "trial":
         lesson["trial_dates"] = list(row["trial_dates"])
-    if lesson["lesson_type"] == "rental":
+    if lesson["lesson_type"] in BOOKING_TYPES:
         lesson["rental_dates"] = list(row["rental_dates"])
+    if project:
+        lesson["project"] = project
     if lesson["lesson_type"] == "group" and not lesson["color"]:
         lesson["color"] = ColorService.get_color_for_group(lesson["students"])
     return lesson
@@ -206,7 +223,8 @@ def load_workbook(path, *, author, display_name=None, project_root=None, today=N
                  for conflict in schedule_conflicts.find_conflicts(lessons, today or schedule_view.local_today())]
 
     message = (f"Загружено групповых занятий: {len(groups)} (было {answer['removed_group_lessons']}). "
-               "Индивидуальные, Nachhilfe, пробные занятия и аренда не изменены: их источник — база. "
+               "Индивидуальные, Nachhilfe, пробные занятия, аренда и брони проектов не изменены: "
+               "их источник — база. "
                f"Прежнее состояние — в страховочной копии {answer['safety_backup']['id']}.")
     log(message)
     sections, warnings = [message], []
