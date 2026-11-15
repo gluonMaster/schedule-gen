@@ -41,6 +41,7 @@ PAGE_SCRIPTS = (
     "static/lesson_edit.js",
     "static/backup_ui.js",
     "static/schedule_search_ui.js",
+    "static/rooms_booking.js",
     "static/rooms_schedule_focus.js",
 )
 UNAVAILABLE_PAGE = (

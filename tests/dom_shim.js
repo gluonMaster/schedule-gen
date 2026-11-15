@@ -78,6 +78,7 @@ class Element {
         return full;
     }
     click() { return this.dispatch('click'); }
+    dispatchEvent(event) { this.dispatch(event.type, event); return true; }
     getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }; }
 }
 

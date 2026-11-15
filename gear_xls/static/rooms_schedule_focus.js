@@ -28,6 +28,8 @@
       day: (params.get("rooms_day") || "").trim(),
       start: (params.get("rooms_start") || "").trim(),
       end: (params.get("rooms_end") || "").trim(),
+      // Minutes the user asked for on /rooms (0: not given); the booking dialog uses it.
+      duration: Math.max(0, toInteger(params.get("rooms_duration"), 0)),
     };
   }
 
@@ -155,6 +157,10 @@
       "  color: #1f6f35;",
       "  font: 13px/1.35 sans-serif;",
       "  box-shadow: 0 6px 20px rgba(0,0,0,.16);",
+      "}",
+      "#" + NOTICE_ID + " button {",
+      "  margin-left: 10px; padding: 4px 12px; border: none; border-radius: 4px;",
+      "  background: #4caf50; color: #fff; font-weight: bold; cursor: pointer;",
       "}",
       "#" + NOTICE_ID + ".error {",
       "  border-color: #f0b4b4;",
@@ -548,6 +554,10 @@
         ".",
       ""
     );
+    // «Забронировать» for users with booking rights (static/rooms_booking.js).
+    if (window.SchedGenRoomsBooking) {
+      window.SchedGenRoomsBooking.addBookButton(document.getElementById(NOTICE_ID), target, colIndex);
+    }
   }
 
   function run() {

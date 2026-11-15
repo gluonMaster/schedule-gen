@@ -21,12 +21,7 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-function rentalScheduleLabel(slot) {
-  if (slot.lesson_type !== "rental") return "";
-  var dates = slot.rental_dates || [];
-  return dates.length ? "Аренда только по датам: " + dates.join(", ") : "Аренда еженедельно";
-}
-
+// Dated rentals and project bookings (static/rooms_booking.js).
 function renderDatedRentalNotes() {
   var notes = [];
   getTargetsFromFilters(_availData).forEach(function(item) {
@@ -34,8 +29,9 @@ function renderDatedRentalNotes() {
       var building = _availData.buildings[item.building];
       var slots = ((building.days || {})[day] || {})[item.room] || [];
       slots.forEach(function(slot) {
-        if (slot.lesson_type === "rental" && (slot.rental_dates || []).length) {
-          notes.push(escapeHtml(item.building + " / " + item.room + " / " + day + " " + slot.start + "–" + slot.end + ": " + rentalScheduleLabel(slot)));
+        var note = window.SchedGenRoomsBooking.datedNote(slot);
+        if (note) {
+          notes.push(escapeHtml(item.building + " / " + item.room + " / " + day + " " + slot.start + "–" + slot.end + ": " + note));
         }
       });
     });
@@ -246,6 +242,7 @@ function readNavigationTarget(button) {
     day: button.getAttribute("data-day") || "",
     start: button.getAttribute("data-start") || "",
     end: button.getAttribute("data-end") || "",
+    duration: _requestedDurationMinutes,
   };
 }
 
@@ -258,6 +255,8 @@ function buildScheduleNavigationUrl(target) {
   params.set("rooms_day", target.day);
   params.set("rooms_start", target.start);
   params.set("rooms_end", target.end);
+  // The booking dialog of the schedule takes the requested duration from the window start.
+  if (target.duration > 0) params.set("rooms_duration", String(target.duration));
   return "/schedule?" + params.toString();
 }
 
@@ -727,36 +726,18 @@ function renderTable() {
     rows.push("<th>" + (time % 60 === 0 ? escapeHtml(formatMin(time)) : "") + "</th>");
     columns.forEach(function(column) {
       var slot = column.lookup[time] || null;
-      var cls;
-      var titleText;
-      var text;
+      var cell;
 
       if (!slot) {
         rows.push('<td class="slot-free"></td>');
         return;
       }
 
-      cls = /^(individual|nachhilfe|trial|rental)$/i.test(slot.lesson_type || "")
-        ? "slot-busy-ind"
-        : "slot-busy";
-      titleText = [slot.subject || "", slot.students || ""].join(" ").trim();
-      titleText = titleText
-        ? titleText + " / " + (slot.teacher || "")
-        : (slot.teacher || "");
-      text = (slot.subject || "").slice(0, 10) || "*";
-      if (slot.lesson_type === "rental") {
-        titleText += " / " + rentalScheduleLabel(slot);
-        text = (slot.rental_dates || []).length ? "Аренда 📅" : "Аренда";
-      }
-
+      // Class, text, tooltip and the project color of a booking: static/rooms_booking.js.
+      cell = window.SchedGenRoomsBooking.slotCell(slot);
       rows.push(
-        '<td class="' +
-          cls +
-          '" title="' +
-          escapeHtml(titleText.trim()) +
-          '">' +
-          escapeHtml(text) +
-          "</td>"
+        '<td class="' + cell.cls + '"' + (cell.style ? ' style="' + escapeHtml(cell.style) + '"' : "") +
+          ' title="' + escapeHtml(cell.title) + '">' + escapeHtml(cell.text) + "</td>"
       );
     });
     rows.push("</tr>");

@@ -35,6 +35,7 @@ table.rooms-table th, table.rooms-table td {
 table.rooms-table th { background: #f0f4f8; }
 td.slot-busy { background: #b3d4f5; cursor: default; }
 td.slot-busy-ind { background: #c8e6c9; cursor: default; }
+td.slot-booking { font-weight: 600; cursor: default; }
 td.slot-free { background: #fff; }
 #free-windows { padding: 12px 16px; font-size: 13px; }
 #free-windows h3 { margin: 0 0 8px; }
@@ -132,6 +133,7 @@ td.slot-free { background: #fff; }
 </div>
 <div id="free-windows"></div>
 <script src="{{ auth_ui_js }}"></script>
+<script src="{{ rooms_booking_js }}"></script>
 <script src="{{ rooms_report_js }}"></script>
 </body>
 </html>"""
@@ -170,6 +172,7 @@ def configure(login_required, current_user, rooms_report, page_template=None):
             .replace("{{ page_globals }}", access.page_globals(user))
             .replace("{{ nav_css }}", asset_url("static/nav.css"))
             .replace("{{ auth_ui_js }}", asset_url("static/auth_ui.js"))
+            .replace("{{ rooms_booking_js }}", asset_url("static/rooms_booking.js"))
             .replace("{{ rooms_report_js }}", asset_url("static/rooms_report.js"))
         )
         response = make_response(html)
