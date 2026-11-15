@@ -48,7 +48,7 @@ the Tkinter log widget exists (avoiding a circular dependency during GUI setup).
 | `open_web_app()` | 3.2 | Auto-starts Flask if not running, polls `localhost:5000` (5 s timeout), then opens browser |
 | `run_visualiser()` | 4 | Runs `example_usage_enhanced.py --lesson-type <filter>`, streams logs to GUI, then copies outputs when enabled |
 | `open_pdf_visualization()` | 4.1 | Opens `visualiser/enhanced_schedule_visualization.pdf` |
-| `open_html_visualization()` | 4.2 | Opens `visualiser/enhanced_schedule_visualization.html` in browser |
+| `PublicationActions.open_html()` | 4.2 | Opens the HTML of the last preview/publication: `visualiser/enhanced_schedule_visualization.html`, or both `…_groups.html` and `…_all.html` with `publication_html.two_files` in `config.json` (`publication_actions.py`; `AppActions.open_html_visualization` is no longer bound) |
 | `select_xlsx_file()` | 5 | File-picker dialog; sets `selected_xlsx_file` |
 | `convert_to_xlsm()` | 6 | Runs `convert_to_xlsm.py` in a terminal |
 | `open_xlsm_file()` | 6.1 | Opens the `.xlsm` counterpart of `selected_xlsx_file` |
@@ -176,7 +176,9 @@ so the Logger can be swapped for a simple `print` fallback during early init.
 }
 ```
 If the file is absent a default is created automatically. `academic_year` is displayed
-in the GUI information panel and appended to the window title.
+in the GUI information panel and appended to the window title. The optional block
+`publication_html` (`two_files`, `group_file`, `full_file`) switches publication to a group and a
+full HTML; it is read by `gear_xls/publication.py` (see `CONFIG_README.md`).
 
 ## Data Flow (GUI perspective)
 ```
