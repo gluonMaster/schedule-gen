@@ -85,7 +85,13 @@ const context = vm.createContext({
     fetch: async url => { requests.push(url); throw new Error('no requests expected: ' + url); },
 });
 context.window = context;
-context.USER_ROLE = 'organizer';
+// The rights of the page as gear_xls/access.py gives them (window.SCHEDGEN_ACCESS).
+const ACCESS = {
+    editor: { role: 'editor', types: ['individual', 'nachhilfe', 'project', 'trial'], projects: '*', can_edit: true, hide_students: false },
+    organizer: { role: 'organizer', types: ['rental'], projects: [], can_edit: true, hide_students: false },
+};
+const setRole = role => { context.USER_ROLE = role; context.SCHEDGEN_ACCESS = ACCESS[role]; };
+setRole('organizer');
 context.getComputedStyle = element => ({ display: element.style.display || 'block', backgroundColor: element.style.backgroundColor || '#abcdef' });
 function load(relative, exports = {}) {
     let code = fs.readFileSync(path.join(root, 'gear_xls', relative), 'utf8');
@@ -145,17 +151,17 @@ assert.equal(type.disabled, false);
 // The organizer works with rentals only: no trial/auto choice in the create dialog.
 assert.deepEqual(type.querySelectorAll('option').map(option => option.value), ['rental']);
 assert.equal(type.value, 'rental');
-assert.equal(context.SchedGenAuthUI.canMutateBlock('organizer', { getAttribute: () => 'trial' }), false);
+assert.equal(context.SchedGenAuthUI.canMutate({ getAttribute: () => 'trial' }), false);
 // The editor keeps auto/trial without a rental choice; rentals are read-only for her.
-context.USER_ROLE = 'editor';
+setRole('editor');
 const editorForm = form('create-form', { 'new-subject': '', 'new-time': '10:00-11:00' });
 api.enhanceCreateDialog(editorForm);
 assert.deepEqual(editorForm.querySelector('#new-lesson-type').querySelectorAll('option').map(option => option.value), ['', 'trial']);
 for (const [kind, allowed] of [['individual', true], ['nachhilfe', true], ['trial', true], ['rental', false], ['group', false]]) {
-    assert.equal(context.SchedGenAuthUI.canMutateBlock('editor', { getAttribute: () => kind }), allowed, kind);
+    assert.equal(context.SchedGenAuthUI.canMutate({ getAttribute: name => name === 'data-lesson-type' ? kind : null }), allowed, kind);
 }
 editorForm.remove();
-context.USER_ROLE = 'organizer';
+setRole('organizer');
 type.value = 'rental'; type.events.change.forEach(fn => fn());
 assert.equal(createForm.querySelector('#new-subject').value, 'Vermietung');
 assert.equal(createForm.querySelector('#create-trial-dates-section').style.display, 'none');
@@ -180,7 +186,7 @@ async function run() {
     // The edit fields never carry the type, the color or grid positions.
     const dated = rentalRecord({ rental_dates: ['2026-10-05'] });
     let block = context.SchedGenLessonRender.render(dated);
-    assert.equal(context.SchedGenAuthUI.canMutateBlock('organizer', block), true);
+    assert.equal(context.SchedGenAuthUI.canMutate(block), true);
     const editForm = form('edit-form', editFields('Org & Contact'));
     api.bindEditFormToBlock(block);
     const section = editForm.querySelector('#edit-rental-dates-section');
@@ -195,8 +201,10 @@ async function run() {
     assert.deepEqual([...payload.rental_dates], []);
     assert.equal(payload.teacher, ''); assert.equal(payload.students, 'Org & Contact');
     editForm.remove();
-    assert.equal(context.SchedGenAuthUI.canMutateBlock('organizer', { getAttribute: () => 'group' }), false);
-    assert.equal(context.SchedGenAuthUI.canMutateBlock('editor', { getAttribute: () => 'unknown' }), false);
+    assert.equal(context.SchedGenAuthUI.canMutate({ getAttribute: () => 'group' }), false);
+    setRole('editor');
+    assert.equal(context.SchedGenAuthUI.canMutate({ getAttribute: () => 'unknown' }), false);
+    setRole('organizer');
 
     // Empty teacher and students keep their positions from the block to the edit dialog.
     for (const [teacher, students] of [['', 'Org & Contact'], ['Contact', ''], ['', '']]) {

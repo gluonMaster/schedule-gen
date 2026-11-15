@@ -2,7 +2,6 @@
   "use strict";
 
   var _stylesInjected = false;
-  var _allowedConvertRoles = ["admin", "editor"];
 
   function injectTrialStyles() {
     var existing = document.getElementById("schedgen-trial-styles");
@@ -210,12 +209,13 @@
     return dates;
   }
 
-  function buildRentalDatesSection(existingDates) {
+  // The regularity of a rental; a project booking passes its own labels ({frequency, dates}).
+  function buildRentalDatesSection(existingDates, labels) {
     var section = document.createElement("div");
     var label = document.createElement("label");
     var frequency = document.createElement("select");
     var datesSection = buildTrialDatesSection(existingDates);
-    label.textContent = "Регулярность аренды:";
+    label.textContent = (labels && labels.frequency) || "Регулярность аренды:";
     frequency.className = "rental-frequency";
     [["weekly", "Еженедельно"], ["dates", "По датам"]].forEach(function (item) {
       var option = document.createElement("option");
@@ -224,7 +224,7 @@
       frequency.appendChild(option);
     });
     frequency.value = Array.isArray(existingDates) && existingDates.length ? "dates" : "weekly";
-    datesSection.querySelector("label").textContent = "Даты аренды:";
+    datesSection.querySelector("label").textContent = (labels && labels.dates) || "Даты аренды:";
     function syncFrequency() {
       datesSection.style.display = frequency.value === "dates" ? "" : "none";
     }
@@ -241,24 +241,26 @@
     return frequency && frequency.value === "dates" ? collectTrialDates(section) : [];
   }
 
-  function validateRentalDates(section, day) {
+  // noun: the genitive in the messages, "аренды" or "брони".
+  function validateRentalDates(section, day, noun) {
     var frequency = section && section.querySelector(".rental-frequency");
     var dates = collectRentalDates(section);
     var weekdays = { Mo: 1, Di: 2, Mi: 3, Do: 4, Fr: 5, Sa: 6, So: 0 };
+    noun = noun || "аренды";
     if (frequency && frequency.value === "dates" && !dates.length) {
-      return "Укажите хотя бы одну дату аренды.";
+      return "Укажите хотя бы одну дату " + noun + ".";
     }
     if (day === "So" && !dates.length) {
-      return "Для аренды в воскресенье выберите «По датам» и укажите даты.";
+      return "Для " + noun + " в воскресенье выберите «По датам» и укажите даты.";
     }
     for (var i = 0; i < dates.length; i += 1) {
       var parsed = new Date(dates[i] + "T12:00:00Z");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dates[i]) || isNaN(parsed.getTime()) ||
           parsed.toISOString().slice(0, 10) !== dates[i]) {
-        return "Некорректная дата аренды: " + dates[i];
+        return "Некорректная дата " + noun + ": " + dates[i];
       }
       if (parsed.getUTCDay() !== weekdays[day]) {
-        return "Дата аренды " + dates[i] + " не соответствует дню " + day + ".";
+        return "Дата " + noun + " " + dates[i] + " не соответствует дню " + day + ".";
       }
     }
     return null;
@@ -270,10 +272,10 @@
   }
 
   // onConvert() saves the conversion (POST /api/lessons/<id>/convert through the store)
-  // and returns a promise of its result; the dialog explains a refusal.
+  // and returns a promise of its result; the dialog explains a refusal. The caller decides
+  // by the rights of the page (SchedGenAuthUI) whether the user may convert.
   function renderConvertButton(blockElement, role, container, onConvert) {
     if (!blockElement || !container || typeof onConvert !== "function") return;
-    if (_allowedConvertRoles.indexOf(role) === -1) return;
     if (blockElement.getAttribute("data-lesson-type") !== "trial") return;
     if (blockElement.getAttribute("data-day") === "So") return;
 

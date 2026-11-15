@@ -35,33 +35,11 @@ function resumeCompactRowsAfterResize(refresh) {
     compactRowsResizePaused = false;
 }
 
-function getResizeAuthUi() {
-    return window.SchedGenAuthUI || null;
-}
-
-function getResizeRole() {
-    return window.USER_ROLE || 'viewer';
-}
-
-function getResizeLessonType(block) {
-    return block ? (block.getAttribute('data-lesson-type') || 'group') : 'group';
-}
-
+// In the edit mode, by the one check of the page rights (static/auth_ui.js).
 function canResizeBlock(block) {
-    var authUi = getResizeAuthUi();
-    var role = getResizeRole();
-    var lessonType = getResizeLessonType(block);
+    var authUi = window.SchedGenAuthUI;
 
-    if (authUi && typeof authUi.isEditMode === 'function' && !authUi.isEditMode()) {
-        return false;
-    }
-    if (authUi && typeof authUi.canMutateBlock === 'function') {
-        return authUi.canMutateBlock(role, block);
-    }
-    if (role === 'admin') return true;
-    if (role === 'editor') return lessonType !== 'group';
-    if (role === 'organizer') return lessonType === 'rental';
-    return false;
+    return !!(authUi && authUi.isEditMode() && authUi.canMutate(block));
 }
 
 Object.defineProperty(window, 'isResizing', {

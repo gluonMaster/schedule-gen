@@ -28,6 +28,8 @@ const context = vm.createContext({
     location: { reload: () => { reloads++; }, href: '/schedule' },
     gridStart: 540, gridEnd: 1260, timeInterval: 5, daysOrder: DAYS,
     spiskiData: { subjects: ['Old'], groups: [], teachers: [], rooms_Villa: [], rooms_Kolibri: [] },
+    SCHEDGEN_PROJECTS: [{ key: 'frauentreff', name: 'Frauentreff', label: 'Frauen', color: '#c2185b' }],
+    SCHEDGEN_ACCESS: { role: 'viewer', types: [], projects: [], can_edit: false, hide_students: false },
     reapplyLessonTypeFilter: () => { layoutRefreshes++; },
     fetch: async url => {
         fetches.push(url);
@@ -38,9 +40,10 @@ const context = vm.createContext({
 });
 context.window = context;
 context.BuildingService = { findScheduleContainerForBuilding: b => document.querySelector(`.schedule-container[data-building="${b}"]`) };
-for (const file of ['js_modules/column_helpers.js', 'js_modules/trial_ui.js', 'static/lesson_render.js']) {
+for (const file of ['js_modules/column_helpers.js', 'js_modules/trial_ui.js', 'static/auth_ui.js', 'static/project_ui.js', 'static/lesson_render.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'gear_xls', file), 'utf8'), context, { filename: file });
 }
+listeners.DOMContentLoaded = []; // the navigation and the right-click card are not part of these checks
 const render = context.SchedGenLessonRender;
 
 function record(id, type, updates = {}) {
@@ -59,6 +62,10 @@ const cases = [
     [record('r1', 'rental', { subject: 'Vermietung', teacher: '', students: '', rental_dates: ['2099-01-05', '2099-01-12'], building: 'Kolibri', room: '0.3', start_time: '19:00', end_time: '21:00' }),
         ['<strong>Vermietung</strong>', '', '', '0.3', '19:00-21:00', '\u{1F4C5} 05.01.2099, 12.01.2099']],
     [record('r2', 'rental', { subject: 'Vermietung', teacher: 'Kontakt', students: 'Verein & Co', rental_dates: [] }), ['<strong>Vermietung</strong>', 'Kontakt', 'Verein &amp; Co', '1.01', '10:00-11:30']],
+    // A booking keeps the five lines and the dates of a rental; project and comment are attributes.
+    [record('p1', 'project', { project: 'frauentreff', subject: 'Frauentreff', students: '', color: null, comment: 'Treffen', rental_dates: ['2099-01-05'] }),
+        ['<strong>Frauentreff</strong>', 'Lehrer', '', '1.01', '10:00-11:30', '\u{1F4C5} 05.01.2099']],
+    [record('p2', 'project', { project: 'gone-project', subject: 'Alt', color: null, comment: '', rental_dates: [] }), ['<strong>Alt</strong>', 'Lehrer', 'Max', '1.01', '10:00-11:30']],
 ];
 for (const [lesson, expected] of cases) {
     const block = render.render(lesson);
@@ -80,8 +87,22 @@ for (const [lesson, expected] of cases) {
     assert.equal(block.parentNode, container);
     assert.equal(block.getAttribute('data-col-index'), header(container, lesson.day, lesson.room).getAttribute('data-col'));
     assert.equal(block.getAttribute('data-trial-dates'), type === 'trial' ? JSON.stringify(lesson.trial_dates) : null);
-    assert.equal(block.getAttribute('data-rental-dates'), type === 'rental' ? JSON.stringify(lesson.rental_dates) : null);
+    assert.equal(block.getAttribute('data-rental-dates'), type === 'rental' || type === 'project' ? JSON.stringify(lesson.rental_dates) : null);
+    assert.equal(block.getAttribute('data-project'), type === 'project' ? lesson.project : null);
 }
+// The project gives the label and the color: a light shade as the fill, the color itself
+// for the stripe and the label; a key missing in projects.json shows the key, neutral grey.
+const booking = render.find('p1');
+assert.equal(booking.getAttribute('data-project-label'), 'Frauen');
+assert.equal(booking.getAttribute('data-has-comment'), '1');
+assert.equal(booking.style['--project-color'], '#c2185b');
+assert.equal(booking.style.backgroundColor, context.SchedGenProjectUI.fill('#c2185b'));
+assert.match(booking.style.backgroundColor, /^#[e-f][0-9a-f]/, 'a light fill');
+const unknown = render.find('p2');
+assert.equal(unknown.getAttribute('data-project-label'), 'gone-project');
+assert.equal(unknown.getAttribute('data-has-comment'), null);
+assert.equal(unknown.style['--project-color'], '#78909c');
+assert(document.getElementById('schedgen-project-styles'), 'the booking styles come with the first booking');
 assert.equal(render.find('g1').style.backgroundColor, '#123456');
 assert.equal(render.find('n1').style.backgroundColor, '#D8F0FF');
 assert.equal(render.find('t1').classList.contains('trial-expired'), false);

@@ -78,8 +78,8 @@ function syncBlockContent(block) {
 
     // Keep dates visible after drag/resize without changing their meaning.
     var lessonType = block.getAttribute('data-lesson-type');
-    if (lessonType === 'trial' || lessonType === 'rental') {
-        var rawDates = block.getAttribute(lessonType === 'rental' ? 'data-rental-dates' : 'data-trial-dates');
+    if (lessonType === 'trial' || lessonType === 'rental' || lessonType === 'project') {
+        var rawDates = block.getAttribute(lessonType === 'trial' ? 'data-trial-dates' : 'data-rental-dates');
         if (rawDates) {
             try {
                 var trialDates = JSON.parse(rawDates);

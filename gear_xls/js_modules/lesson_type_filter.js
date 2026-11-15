@@ -42,7 +42,7 @@ function updateBlockLessonType(block) {
 
     // Explicit types survive subject edits, including rentals without a managed ID yet.
     var explicitType = (block.getAttribute('data-lesson-type') || '').trim();
-    if (['group', 'individual', 'nachhilfe', 'trial', 'rental'].indexOf(explicitType) !== -1) {
+    if (['group', 'individual', 'nachhilfe', 'trial', 'rental', 'project'].indexOf(explicitType) !== -1) {
         return explicitType;
     }
 
@@ -61,7 +61,10 @@ function applyLessonTypeFilter(filterValue) {
         if (filterValue === 'all') {
             shouldShow = true;
         } else if (filterValue === 'non-group') {
-            shouldShow = lessonType === 'individual' || lessonType === 'nachhilfe' || lessonType === 'trial' || lessonType === 'rental';
+            shouldShow = lessonType !== 'group';
+        } else if (filterValue === 'my-projects') {
+            // Bookings of the projects this user may change (static/auth_ui.js).
+            shouldShow = lessonType === 'project' && !!window.SchedGenAuthUI && window.SchedGenAuthUI.canMutate(block);
         } else {
             shouldShow = lessonType === filterValue;
         }

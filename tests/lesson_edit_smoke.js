@@ -17,6 +17,12 @@ skeleton('Kolibri', { Mo: ['0.3'] }, ROWS, DAYS);
 for (const day of DAYS) el('button', { class: 'toggle-day-button', 'data-day': day }, document.body);
 const publicationLine = el('span', { id: 'schedgen-nav-publication' }, document.body); // a slot of the navigation
 
+// The rights of the page as gear_xls/access.py gives them (window.SCHEDGEN_ACCESS).
+const ACCESS = {
+    admin: { role: 'admin', types: ['group', 'individual', 'nachhilfe', 'project', 'rental', 'trial'], projects: '*', can_edit: true, hide_students: false },
+    editor: { role: 'editor', types: ['individual', 'nachhilfe', 'project', 'trial'], projects: '*', can_edit: true, hide_students: false },
+    organizer: { role: 'organizer', types: ['rental'], projects: [], can_edit: true, hide_students: false },
+};
 const timers = [];
 const requests = [];
 const answers = [];
@@ -28,7 +34,7 @@ const context = vm.createContext({
     clearTimeout: id => { if (timers[id - 1]) timers[id - 1].cleared = true; },
     location: { reload() {}, href: '/schedule' },
     gridStart: 540, gridEnd: 1260, timeInterval: 5, daysOrder: DAYS,
-    USER_ROLE: 'admin', CURRENT_USER: 'admin_one', DISPLAY_NAME: 'Admin',
+    USER_ROLE: 'admin', CURRENT_USER: 'admin_one', DISPLAY_NAME: 'Admin', SCHEDGEN_ACCESS: ACCESS.admin, SCHEDGEN_PROJECTS: [],
     spiskiData: { subjects: [], groups: [], teachers: [], rooms_Villa: ['1.01', '2.05'], rooms_Kolibri: [] },
     reapplyLessonTypeFilter() {},
     alert: message => alerts.push(message),
@@ -80,6 +86,7 @@ const saved = (lesson, conflicts = []) => ({ data: { ok: true, lesson, data_vers
 const feed = (updates = {}) => ({ data: { ok: true, epoch: 1, data_version: 6, reload_required: false, lessons: [], deleted_ids: [],
     columns: null, catalog: null, conflicts: null, presence: [], ...updates } });
 const lastRequest = () => requests.at(-1);
+const setRole = role => { context.USER_ROLE = role; context.SCHEDGEN_ACCESS = ACCESS[role]; };
 function form(id, values) {
     const node = el('form', { id }, document.body);
     for (const [name, value] of Object.entries(values)) {
@@ -280,12 +287,12 @@ async function run() {
     createForm.remove();
 
     // --- Roles: the organizer moves and creates rentals only -----------------------------
-    context.USER_ROLE = 'organizer';
+    setRole('organizer');
     const pending = timers.length;
     fire('mousedown', { target: render.find('g1') });
     assert.equal(timers.length, pending, 'no drag of a group lesson');
-    assert.equal(auth.canMutateType('organizer', 'rental'), true);
-    for (const type of ['group', 'individual', 'nachhilfe', 'trial']) assert.equal(auth.canMutateType('organizer', type), false, type);
+    assert.equal(auth.canMutate({ lesson_type: 'rental' }), true);
+    for (const type of ['group', 'individual', 'nachhilfe', 'trial', 'project']) assert.equal(auth.canMutate({ lesson_type: type }), false, type);
     const orgForm = form('create-form', { 'new-building': 'Villa', 'new-day': 'So', 'new-room': '1.01', 'new-subject': '',
         'new-teacher': '', 'new-students': '', 'new-time': '10:00-11:00', 'color-value': '#FFD3D3' });
     context.SchedGenIndividualUI.enhanceCreateDialog(orgForm);
@@ -305,7 +312,7 @@ async function run() {
     document.body.classList.remove('delete-mode');
 
     // --- Columns -------------------------------------------------------------------------
-    context.USER_ROLE = 'editor';
+    setRole('editor');
     const columnRequests = requests.length;
     assert.equal(await edit.deleteColumn('Villa', 'Di', '1.01'), false, 'a group lesson blocks the editor');
     assert.equal(requests.length, columnRequests);
@@ -350,7 +357,7 @@ async function run() {
     assert.equal(render.find('k2').getAttribute('data-col-index'), header('Villa', 'Di', '1.01').getAttribute('data-col'));
 
     // --- Another epoch: the open dialog closes after a warning, the data are read again --
-    context.USER_ROLE = 'admin';
+    setRole('admin');
     const openForm = form('create-form', {});
     el('button', { id: 'cancel-create' }, openForm).addEventListener('click', () => openForm.remove());
     answers.push({ status: 409, data: { ok: false, code: 'EPOCH_CHANGED', error: 'x' } });

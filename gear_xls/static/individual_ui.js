@@ -1,9 +1,10 @@
 (function () {
   "use strict";
 
-  // Create and edit dialog helpers of the lesson types with dates and roles: the type
-  // choice by role, the trial and rental date sections, the lesson fields of a form and
-  // their checks. static/lesson_edit.js saves what they build through the store.
+  // Create and edit dialog helpers of the lesson types with dates and rights: the type
+  // choice by the rights of the page (SchedGenAuthUI), the trial and rental date sections,
+  // the booking parts (static/project_ui.js), the lesson fields of a form and their checks.
+  // static/lesson_edit.js saves what they build through the store.
 
   function init() {
     if (!window.SchedGenAuthUI) {
@@ -18,54 +19,29 @@
       buildEditPayload: buildEditPayload,
       getCreateValidationError: getCreateValidationError,
       getEditValidationError: getEditValidationError,
-      canMutateBlock: canCurrentRoleMutateBlock,
-      getMutationDeniedMessage: getMutationDeniedMessage,
     };
   }
 
-  function currentRole() {
-    return window.SchedGenAuthUI ? window.SchedGenAuthUI.currentRole() : "viewer";
+  function auth() {
+    return window.SchedGenAuthUI;
   }
 
-  function canRoleMutateBlock(role, block) {
-    var lessonType = getBlockLessonType(block);
-
-    if (role === "admin") {
-      return ["group", "individual", "nachhilfe", "trial", "rental"].indexOf(lessonType) !== -1;
-    }
-    if (role === "editor") {
-      return ["individual", "nachhilfe", "trial"].indexOf(lessonType) !== -1;
-    }
-    if (role === "organizer") {
-      return lessonType === "rental";
-    }
-    return false;
+  function projectUi() {
+    return window.SchedGenProjectUI;
   }
 
-  function canCurrentRoleMutateBlock(block) {
-    return canRoleMutateBlock(currentRole(), block);
-  }
+  // The types this user may create: auto (by subject) for the lesson types, trial, rental
+  // and one option per project the user may book.
+  function typeOptions() {
+    var options = [];
+    var can = function (type) {
+      return auth().canMutate({ lesson_type: type });
+    };
 
-  function getMutationDeniedMessage(action, block) {
-    var role = currentRole();
-    var lessonType = getBlockLessonType(block);
-
-    if (role === "organizer") {
-      return action === "delete"
-        ? "Организатор может удалять только аренду (Vermietung)."
-        : "Организатор может редактировать только аренду (Vermietung).";
-    }
-    if (role === "editor" && lessonType === "group") {
-      return action === "delete"
-        ? "Недостаточно прав для удаления групповых занятий."
-        : "Недостаточно прав для изменения этого типа занятия.";
-    }
-    if (role === "editor" && lessonType === "rental") {
-      return action === "delete"
-        ? "Недостаточно прав для удаления аренды (Vermietung)."
-        : "Аренда (Vermietung) доступна только для просмотра.";
-    }
-    return "Недостаточно прав для этого действия.";
+    if (can("group") || can("individual") || can("nachhilfe")) options.push({ value: "", label: "Авто (по предмету)" });
+    if (can("trial")) options.push({ value: "trial", label: "Пробное / разовое (trial)" });
+    if (can("rental")) options.push({ value: "rental", label: "Аренда (Vermietung)" });
+    return projectUi() ? options.concat(projectUi().typeOptions()) : options;
   }
 
   function attachCreateDialogEnhancer() {
@@ -87,7 +63,6 @@
 
   function enhanceCreateDialog(form) {
     var enhancementSucceeded = false;
-    var role;
     var buttonRow;
     var columnField;
     var anchor;
@@ -95,8 +70,6 @@
     var typeSelect = form ? form.querySelector("#new-lesson-type") : null;
     var typeHint = form ? form.querySelector("#create-lesson-type-hint") : null;
     var datesSection = form ? form.querySelector("#create-trial-dates-section") : null;
-    var trialOption;
-    var autoOption;
 
     if (!form || !window.TrialUI || form.__trialCreateEnhanced || form.__trialCreateEnhancing) {
       return;
@@ -105,7 +78,6 @@
     form.setAttribute("autocomplete", "off");
 
     window.TrialUI.injectTrialStyles();
-    role = currentRole();
 
     if (!typeSelect) {
       buttonRow = form.querySelector(".button-row");
@@ -119,18 +91,6 @@
       typeSelect = document.createElement("select");
       typeSelect.id = "new-lesson-type";
       typeSelect.style.marginTop = "5px";
-
-      // The organizer gets only the rental option added below.
-      if (role !== "organizer") {
-        autoOption = document.createElement("option");
-        autoOption.value = "";
-        autoOption.textContent = "Авто (по предмету)";
-        trialOption = document.createElement("option");
-        trialOption.value = "trial";
-        trialOption.textContent = "Пробное / разовое (trial)";
-        typeSelect.appendChild(autoOption);
-        typeSelect.appendChild(trialOption);
-      }
 
       typeHint = document.createElement("small");
       typeHint.id = "create-lesson-type-hint";
@@ -147,21 +107,19 @@
       );
     }
 
-    // Also enhance an older generated dialog that already contains trial controls.
+    // The options follow the rights of the page; a single option is the fixed type.
     typeSelect.disabled = false;
-    // Rentals belong to the admin and the organizer, not to the editor.
-    if (role !== "editor" && !typeSelect.querySelector('option[value="rental"]')) {
-      var rentalOption = document.createElement("option");
-      rentalOption.value = "rental";
-      rentalOption.textContent = "Аренда (Vermietung)";
-      typeSelect.appendChild(rentalOption);
-    }
-    if (role === "organizer") {
-      // Organizer works with rentals only, also in an older dialog that already offers trial.
-      Array.prototype.slice.call(typeSelect.querySelectorAll("option")).forEach(function (option) {
-        if (option.value !== "rental") option.remove();
-      });
-      typeSelect.value = "rental";
+    Array.prototype.slice.call(typeSelect.querySelectorAll("option")).forEach(function (option) {
+      option.remove();
+    });
+    typeOptions().forEach(function (item) {
+      var option = document.createElement("option");
+      option.value = item.value;
+      option.textContent = item.label;
+      typeSelect.appendChild(option);
+    });
+    if (typeSelect.querySelector("option")) {
+      typeSelect.value = typeSelect.querySelector("option").value;
     }
     if (!form.querySelector("#create-rental-dates-section")) {
       var rentalSection = window.TrialUI.buildRentalDatesSection([]);
@@ -200,6 +158,8 @@
     var isTrial = !!(typeSelect && typeSelect.value === "trial");
     var isRental = !!(typeSelect && typeSelect.value === "rental");
     var rentalSection = form ? form.querySelector("#create-rental-dates-section") : null;
+    var isProject;
+    var labels;
 
     if (!form || !typeSelect || !datesSection) {
       return;
@@ -207,18 +167,23 @@
 
     datesSection.style.display = isTrial ? "" : "none";
     if (rentalSection) rentalSection.style.display = isRental ? "" : "none";
+    // The booking parts: dates, comment, no color (static/project_ui.js).
+    isProject = !!(projectUi() && projectUi().syncCreateForm(form));
     var subjectField = form.querySelector("#new-subject");
     if (isRental && subjectField && !subjectField.value.trim()) subjectField.value = "Vermietung";
-    [["#new-subject", isRental ? "Название аренды:" : "Предмет:"],
-     ["#new-teacher", isRental ? "Арендатор / контакт:" : "Преподаватель:"],
-     ["#new-students", isRental ? "Описание / организация:" : "Группа/Ученики:"]].forEach(function (item) {
-      var field = form.querySelector(item[0]);
+    labels = projectUi()
+      ? projectUi().fieldLabels(isProject ? "project" : isRental ? "rental" : "")
+      : ["Предмет:", "Преподаватель:", "Группа/Ученики:"];
+    ["#new-subject", "#new-teacher", "#new-students"].forEach(function (selector, index) {
+      var field = form.querySelector(selector);
       var label = field && field.closest("label");
-      if (label && label.firstChild && label.firstChild.nodeType === 3) label.firstChild.textContent = item[1];
+      if (label && label.firstChild && label.firstChild.nodeType === 3) label.firstChild.textContent = labels[index];
     });
     if (typeHint) {
       typeHint.textContent =
-        isRental
+        isProject
+          ? "Бронь помещения проектом. Цвет задаёт проект; комментарий виден в карточке брони (правый клик)."
+          : isRental
           ? "Одна запись — одно помещение. Время окончания — конец брони."
           : isTrial
             ? "Для trial-занятия ниже нужно указать одну или несколько дат проведения."
@@ -296,6 +261,9 @@
     } else {
       form.removeAttribute("data-block-id");
     }
+    if (getBlockLessonType(block) === "project" && projectUi() && window.SchedGenStore) {
+      projectUi().bindEditForm(form, window.SchedGenStore.getLesson(blockId));
+    }
     if (getBlockLessonType(block) === "rental" && window.TrialUI && !form.querySelector("#edit-rental-dates-section")) {
       var dates = JSON.parse(block.getAttribute("data-rental-dates") || "[]");
       var section = window.TrialUI.buildRentalDatesSection(dates);
@@ -332,8 +300,13 @@
       lesson_type: resolvedType,
       start_time: timeInfo.start_time,
       end_time: timeInfo.end_time,
-      color: color || defaultColor(resolvedType),
     };
+    // A booking has no color of its own: the project gives it.
+    if (resolvedType === "project") {
+      Object.assign(createPayload, projectUi().createFields(form));
+    } else {
+      createPayload.color = color || defaultColor(resolvedType);
+    }
     if (resolvedType === "trial" && window.TrialUI) {
       createPayload.trial_dates = collectCreateTrialDates(form);
     }
@@ -347,7 +320,8 @@
     var typeSelectEl = form ? form.querySelector("#new-lesson-type") : null;
     var explicitType = typeSelectEl ? typeSelectEl.value : "";
 
-    if (explicitType === "rental" || currentRole() === "organizer") return "rental";
+    if (explicitType.indexOf("project:") === 0) return "project";
+    if (explicitType === "rental") return "rental";
     if (explicitType === "trial") {
       return "trial";
     }
@@ -396,6 +370,9 @@
     if (lessonType === "rental" && window.TrialUI) {
       editPayload.rental_dates = window.TrialUI.collectRentalDates(form.querySelector("#edit-rental-dates-section"));
     }
+    if (lessonType === "project" && projectUi()) {
+      Object.assign(editPayload, projectUi().editFields(form));
+    }
     return editPayload;
   }
 
@@ -417,6 +394,9 @@
     if (resolveCreateLessonType(form) === "rental") {
       return window.TrialUI.validateRentalDates(form.querySelector("#create-rental-dates-section"), getFieldValue(form, "#new-day"));
     }
+    if (resolveCreateLessonType(form) === "project") {
+      return projectUi().validateCreate(form, getFieldValue(form, "#new-day"));
+    }
     if (getFieldValue(form, "#new-day") === "So" && resolveCreateLessonType(form) !== "trial") {
       return "Воскресенье доступно только для trial-занятий.";
     }
@@ -437,6 +417,9 @@
     }
     if (lesson.lesson_type === "rental") {
       return window.TrialUI.validateRentalDates(form.querySelector("#edit-rental-dates-section"), lesson.day);
+    }
+    if (lesson.lesson_type === "project") {
+      return projectUi().validateEdit(form, lesson);
     }
     if (lesson.lesson_type === "trial" && collectEditTrialDates(form).length === 0) {
       return "Для trial-занятия нужно указать хотя бы одну дату проведения.";

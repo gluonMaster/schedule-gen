@@ -38,7 +38,7 @@
       block.getAttribute("data-block-id") &&
       auth &&
       auth.isEditMode() &&
-      auth.canMutateBlock(auth.currentRole(), block)
+      auth.canMutate(block)
     );
   }
 

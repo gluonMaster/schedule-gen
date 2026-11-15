@@ -4,9 +4,12 @@
   // One renderer for the lessons of every type, from the records of /api/schedule and the
   // change feed. It sets the attributes read by position.js, schedule_search_ui.js,
   // compact_rows.js, rooms_schedule_focus.js, cell_hover_hint.js, lesson_type_filter.js
-  // and trial_ui.js; the block shows five lines plus the dates of trial and rental.
+  // and trial_ui.js; the block shows five lines plus the dates of trial, rental and project
+  // bookings. A booking also gets its project, the label and the comment mark as attributes;
+  // static/project_ui.js shows them with CSS, so the five lines stay as they are.
 
-  var LESSON_TYPES = ["group", "individual", "nachhilfe", "trial", "rental"];
+  var LESSON_TYPES = ["group", "individual", "nachhilfe", "trial", "rental", "project"];
+  var NEUTRAL_PROJECT_COLOR = "#78909c";
   var DEFAULT_COLORS = { nachhilfe: "#D8F0FF", trial: "#E8F5E9" };
   var DEFAULT_COLOR = "#FFF1BF";
 
@@ -152,8 +155,25 @@
 
   function lessonDates(lesson, type) {
     if (type === "trial") return Array.isArray(lesson.trial_dates) ? lesson.trial_dates : [];
-    if (type === "rental") return Array.isArray(lesson.rental_dates) ? lesson.rental_dates : [];
+    if (type === "rental" || type === "project") return Array.isArray(lesson.rental_dates) ? lesson.rental_dates : [];
     return [];
+  }
+
+  // {label, color} of the project of a booking (gear_xls/config/projects.json).
+  function projectInfo(key) {
+    if (window.SchedGenAuthUI) return window.SchedGenAuthUI.project(key);
+    return { label: key || "", color: NEUTRAL_PROJECT_COLOR };
+  }
+
+  // The booking's own attributes; its color is the project's (a booking has none).
+  function decorateBooking(block, lesson) {
+    var info = projectInfo(lesson.project);
+
+    block.setAttribute("data-project", lesson.project || "");
+    block.setAttribute("data-project-label", info.label);
+    if (lesson.comment) block.setAttribute("data-has-comment", "1");
+    block.style.setProperty("--project-color", info.color);
+    return window.SchedGenProjectUI ? window.SchedGenProjectUI.fill(info.color) : info.color;
   }
 
   // Empty teacher and students keep their lines, so the room and the time stay in place.
@@ -218,8 +238,9 @@
     block.setAttribute("data-end-time", lesson.end_time);
     dates = lessonDates(lesson, type);
     if (type === "trial") block.setAttribute("data-trial-dates", JSON.stringify(dates));
-    if (type === "rental") block.setAttribute("data-rental-dates", JSON.stringify(dates));
-    block.style.backgroundColor = lesson.color || DEFAULT_COLORS[type] || DEFAULT_COLOR;
+    if (type === "rental" || type === "project") block.setAttribute("data-rental-dates", JSON.stringify(dates));
+    block.style.backgroundColor =
+      type === "project" ? decorateBooking(block, lesson) : lesson.color || DEFAULT_COLORS[type] || DEFAULT_COLOR;
     block.style.width = "100px";
     if (isDayHidden(lesson.day)) {
       block.style.display = "none";
@@ -233,6 +254,9 @@
     if (type === "trial" && window.TrialUI) {
       window.TrialUI.injectTrialStyles();
       window.TrialUI.refreshTrialBlockAppearance(block);
+    }
+    if (type === "project" && window.SchedGenProjectUI) {
+      window.SchedGenProjectUI.injectStyles();
     }
     return block;
   }

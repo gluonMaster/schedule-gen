@@ -175,6 +175,9 @@ function createAutocompleteInput(inputElement, items, options) {
 
     function _handleBlurConfirmation() {
         if (!allowCustom) return;
+        // Fields of a booking, and users who may not extend catalogs, add no items
+        // (static/project_ui.js marks such forms).
+        if (inputElement.form && inputElement.form.hasAttribute('data-no-catalog-add')) return;
         var val = inputElement.value.trim();
         if (!val) return;
 

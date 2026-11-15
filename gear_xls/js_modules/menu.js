@@ -18,8 +18,9 @@ function canManageScheduleStructure() {
     return currentMenuRole() === 'admin';
 }
 
+// Every user with rights to change something adds columns (static/auth_ui.js).
 function canAddColumn() {
-    return ['admin', 'editor', 'organizer'].indexOf(currentMenuRole()) !== -1;
+    return !!(window.SchedGenAuthUI && window.SchedGenAuthUI.isEditableRole());
 }
 
 // «Создать новое расписание» и «Экспорт в Excel» показывает только админу static/auth_ui.js.
@@ -455,8 +456,14 @@ function initMenu() {
             { label: 'Только индивидуальные', value: 'individual' },
             { label: 'Только наххильфе', value: 'nachhilfe' },
             { label: 'Пробные занятия', value: 'trial' },
+            { label: 'Проекты', value: 'project' },
             { label: 'Негрупповые', value: 'non-group' }
         ];
+        // A user with bookings of some projects only also gets their own filter.
+        var menuAccess = window.SchedGenAuthUI ? window.SchedGenAuthUI.access() : null;
+        if (menuAccess && Array.isArray(menuAccess.projects) && menuAccess.projects.length) {
+            filterItems.splice(filterItems.length - 1, 0, { label: 'Мои проекты', value: 'my-projects' });
+        }
 
         filterItems.forEach(function(item) {
             var el = document.createElement('div');

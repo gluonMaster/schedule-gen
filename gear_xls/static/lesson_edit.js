@@ -15,7 +15,7 @@
   var FIELD_LABELS = {
     lesson_type: "Тип", building: "Здание", day: "День", room: "Кабинет", time: "Время",
     subject: "Предмет", teacher: "Преподаватель", students: "Группа/ученики",
-    trial_dates: "Даты пробного занятия", rental_dates: "Даты аренды",
+    trial_dates: "Даты пробного занятия", rental_dates: "Даты аренды или брони", comment: "Комментарий",
   };
   var NOT_SAVED = {
     move: "Перемещение не сохранено.",
@@ -40,8 +40,12 @@
     return window.SchedGenIndividualUI;
   }
 
-  function role() {
-    return authUi() ? authUi().currentRole() : "viewer";
+  function projectUi() {
+    return window.SchedGenProjectUI;
+  }
+
+  function noun(lesson) {
+    return lesson && lesson.lesson_type === "project" ? "Бронь" : "Занятие";
   }
 
   function notice(message, kind, duration) {
@@ -55,7 +59,7 @@
 
     if (!login) return "другой пользователь";
     if (authUi() && login === authUi().currentUser()) return "вы";
-    if (login === "system") return "автоочистка просроченных пробных занятий";
+    if (login === "system") return "автоочистка прошедших пробных занятий и разовых броней";
     match = store().getPresence().filter(function (entry) {
       return entry.login === login;
     })[0];
@@ -95,6 +99,10 @@
     }
     if (result.code === "NOT_FOUND") {
       return data.changed_by ? "Занятие удалено: " + byWhom(data) + "." : "Занятие уже удалено.";
+    }
+    if (result.code === "ROOM_OCCUPIED" && projectUi()) {
+      // The gesture is rolled back to the stored record (the store draws data.current).
+      return projectUi().occupiedNotice(data, data.current, notSaved);
     }
     return (data.error || "Ошибка сервера.") + " " + notSaved;
   }
@@ -147,7 +155,7 @@
         return entry.display_name || entry.login;
       });
     if (auth.isEditMode()) editing.unshift("вы");
-    if (auth.isEditableRole(auth.currentRole())) {
+    if (auth.isEditableRole()) {
       buttons.push({
         label: auth.isEditMode() ? "Завершить редактирование" : "Начать редактирование",
         onClick: toggleEditMode,
@@ -295,6 +303,10 @@
       setBusy(form, false, "Сохранить поверх");
       return;
     }
+    if (result.code === "ROOM_OCCUPIED" && projectUi()) {
+      formMessage(form, projectUi().occupiedText(data, session.original), "error");
+      return;
+    }
     if (result.code === "NOT_FOUND") {
       formMessage(
         form,
@@ -310,12 +322,6 @@
   }
 
   // --- Create dialog -------------------------------------------------------------------
-
-  function typeDeniedMessage(type) {
-    if (role() === "organizer") return "Организатор может создавать только аренду (Vermietung).";
-    if (type === "rental") return "Недостаточно прав для создания аренды (Vermietung).";
-    return "Недостаточно прав для создания этого типа занятия.";
-  }
 
   // Submit of block_creation_dialog.js after its own field checks. A network error is not
   // repeated: the feed shows within seconds whether the lesson was created.
@@ -333,8 +339,8 @@
       formMessage(form, "Пожалуйста, проверьте данные занятия.", "error");
       return;
     }
-    if (!authUi().canMutateType(role(), lesson.lesson_type)) {
-      formMessage(form, typeDeniedMessage(lesson.lesson_type), "error");
+    if (!authUi().canMutate(lesson)) {
+      formMessage(form, authUi().deniedMessage(lesson, "create"), "error");
       return;
     }
     setBusy(form, true);
@@ -346,10 +352,16 @@
         setBusy(form, false);
         if (result.ok) {
           close();
-          if (!warnConflicts(data.lesson, data.conflicts_for_lesson)) notice("Занятие создано.", "success", 3000);
+          if (!warnConflicts(data.lesson, data.conflicts_for_lesson)) {
+            notice(lesson.lesson_type === "project" ? "Бронь создана." : "Занятие создано.", "success", 3000);
+          }
           return;
         }
         if (result.code === "EPOCH_CHANGED") return;
+        if (result.code === "ROOM_OCCUPIED" && projectUi()) {
+          formMessage(form, projectUi().occupiedText(data, null), "error");
+          return;
+        }
         formMessage(
           form,
           result.networkError
@@ -442,10 +454,10 @@
     if (!block || !document.body.classList.contains("delete-mode")) return;
     stopEvent(event);
     lesson = store().getLesson(block.getAttribute("data-block-id"));
-    if (!lesson || !authUi().isEditMode() || !authUi().canMutateBlock(role(), block)) return;
+    if (!lesson || !authUi().isEditMode() || !authUi().canMutate(lesson)) return;
     if (
       !window.confirm(
-        "Вы действительно хотите удалить занятие?\n\nЗдание: " + lesson.building + "\nДень: " + lesson.day +
+        "Вы действительно хотите удалить " + noun(lesson).toLowerCase() + "?\n\nЗдание: " + lesson.building + "\nДень: " + lesson.day +
           "\nПредмет: " + lesson.subject + "\nПреподаватель: " + (lesson.teacher || "—") + "\nВремя: " + timeText(lesson)
       )
     ) {
@@ -455,7 +467,8 @@
       .deleteLesson(lesson.id, lesson.version)
       .then(function (result) {
         if (result.ok) {
-          notice("Занятие удалено: " + lesson.subject + " (" + timeText(lesson) + ")", "success", 3000);
+          notice((lesson.lesson_type === "project" ? "Бронь удалена: " : "Занятие удалено: ") + lesson.subject +
+            " (" + timeText(lesson) + ")", "success", 3000);
         } else {
           reportWrite(result, "delete");
         }
@@ -496,12 +509,13 @@
     if (index >= 0 && typeof window.removeColumn === "function") window.removeColumn(building, day, index);
   }
 
-  // column_delete.js asks for confirmation first. Lessons of other roles block the deletion
-  // here already; the server checks the same with the versions this page shows.
+  // column_delete.js asks for confirmation first. A lesson of another layer (type, for a
+  // booking also its project) blocks the deletion here already; the server checks the same
+  // with the versions this page shows.
   function deleteColumn(building, day, room) {
     var lessons = store().columnLessons(building, day, room);
     var foreign = lessons.filter(function (lesson) {
-      return !authUi().canMutateType(role(), lesson.lesson_type);
+      return !authUi().canMutate(lesson);
     });
 
     if (foreign.length) {

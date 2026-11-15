@@ -1,20 +1,18 @@
 (function () {
   "use strict";
 
-  var HIDE_SELECTORS = {
-    viewer: [
-      "#menuButton",
-      "#menuDropdown",
-      "#exportToExcel",
-      "#create-block-button",
-      "#toggle-add-mode",
-      "#delete-block-button",
-      ".col-add-btn",
-      ".col-delete-btn",
-    ],
-    organizer: ["#exportToExcel"],
-    editor: ["#exportToExcel"],
-  };
+  // Hidden from a user without rights to change anything (window.SCHEDGEN_ACCESS.can_edit).
+  var VIEW_ONLY_SELECTORS = [
+    "#menuButton",
+    "#menuDropdown",
+    "#create-block-button",
+    "#toggle-add-mode",
+    "#delete-block-button",
+    ".col-add-btn",
+    ".col-delete-btn",
+  ];
+  // The server operations of the admin.
+  var ADMIN_SELECTORS = ["#exportToExcel"];
 
   var EDIT_SELECTORS = [
     "#create-block-button",
@@ -28,6 +26,16 @@
   // Shown to the admin in edit mode only; applied after the lists above.
   var ADMIN_EDIT_SELECTORS = ["#menuItemNewSchedule"];
 
+  var TYPE_LABELS = {
+    group: "групповое занятие",
+    individual: "индивидуальное занятие",
+    nachhilfe: "Nachhilfe",
+    trial: "пробное занятие",
+    rental: "аренда (Vermietung)",
+    project: "бронь проекта",
+  };
+  var NEUTRAL_PROJECT_COLOR = "#78909c";
+
   var isEditMode = false;
 
   function currentRole() {
@@ -38,31 +46,123 @@
     return window.CURRENT_USER || "";
   }
 
-  function isEditableRole(role) {
-    return role === "admin" || role === "editor" || role === "organizer";
+  // The rights of this user as the server gives them to the page (gear_xls/access.py):
+  // {role, types, projects: "*" | [keys], can_edit, hide_students}. Without them: none.
+  function access() {
+    var value = window.SCHEDGEN_ACCESS || {};
+
+    return {
+      role: value.role || currentRole(),
+      types: Array.isArray(value.types) ? value.types : [],
+      projects: value.projects === "*" ? "*" : Array.isArray(value.projects) ? value.projects : [],
+      canEdit: !!value.can_edit,
+      hideStudents: !!value.hide_students,
+    };
   }
 
-  function canEditNow(role) {
-    return isEditableRole(role) && isEditMode;
+  // The user may change something; the controls of editing follow it.
+  function isEditableRole() {
+    return access().canEdit;
+  }
+
+  function canEditNow() {
+    return isEditableRole() && isEditMode;
+  }
+
+  // Catalogs are extended by the roles of other types than bookings (lesson_rules.CATALOG_ROLES).
+  function canAddCatalog() {
+    return access().types.some(function (type) {
+      return type !== "project";
+    });
   }
 
   function getBlockLessonType(block) {
     return block ? block.getAttribute("data-lesson-type") || "group" : "group";
   }
 
-  // Lesson types each role may change, as lesson_rules.ROLE_ALLOWED_TYPES on the server.
-  var ROLE_TYPES = {
-    admin: ["group", "individual", "nachhilfe", "trial", "rental"],
-    editor: ["individual", "nachhilfe", "trial"],
-    organizer: ["rental"],
-  };
-
-  function canMutateType(role, lessonType) {
-    return (ROLE_TYPES[role] || []).indexOf(lessonType) !== -1;
+  // {lesson_type, project} of a lesson record or of its block.
+  function layerOf(subject) {
+    if (subject && typeof subject.getAttribute === "function") {
+      return { lesson_type: getBlockLessonType(subject), project: subject.getAttribute("data-project") || "" };
+    }
+    return { lesson_type: (subject && subject.lesson_type) || "group", project: (subject && subject.project) || "" };
   }
 
-  function canMutateBlock(role, block) {
-    return canMutateType(role, getBlockLessonType(block));
+  // The one check of the page: may this user change (create, move, edit, delete) the record
+  // or block? The layer is its type, for a booking the type and its project, as the server
+  // checks it with Access.permits.
+  function canMutate(subject) {
+    var rights = access();
+    var layer = layerOf(subject);
+
+    if (rights.types.indexOf(layer.lesson_type) === -1) return false;
+    if (layer.lesson_type !== "project") return true;
+    return rights.projects === "*" || rights.projects.indexOf(layer.project) !== -1;
+  }
+
+  // --- Projects --------------------------------------------------------------------------
+
+  function projectList() {
+    return Array.isArray(window.SCHEDGEN_PROJECTS) ? window.SCHEDGEN_PROJECTS : [];
+  }
+
+  // {key, name, label, color} of a project; a key missing in projects.json is shown as it is,
+  // with the neutral color.
+  function project(key) {
+    var found = projectList().filter(function (item) {
+      return item.key === key;
+    })[0];
+
+    if (found) {
+      return { key: found.key, name: found.name || found.key, label: found.label || found.name || found.key,
+        color: found.color || NEUTRAL_PROJECT_COLOR, known: true };
+    }
+    return { key: key || "", name: key || "—", label: key || "—", color: NEUTRAL_PROJECT_COLOR, known: false };
+  }
+
+  // Projects of projects.json whose bookings this user may create.
+  function bookingProjects() {
+    return projectList()
+      .filter(function (item) {
+        return canMutate({ lesson_type: "project", project: item.key });
+      })
+      .map(function (item) {
+        return project(item.key);
+      });
+  }
+
+  function typeLabel(subject) {
+    var layer = layerOf(subject);
+
+    if (layer.lesson_type === "project") return "бронь проекта «" + project(layer.project).name + "»";
+    return TYPE_LABELS[layer.lesson_type] || layer.lesson_type;
+  }
+
+  // Why the user may not change it; action: "create", "edit" or "delete".
+  function deniedMessage(subject, action) {
+    var verb = action === "delete" ? "удалять" : action === "create" ? "создавать" : "изменять";
+
+    return "Недостаточно прав: ваша роль не может " + verb + " эту запись (" + typeLabel(subject) + ").";
+  }
+
+  function roleLabel() {
+    var rights = access();
+    var labels = {
+      admin: "администратор",
+      editor: "редактор",
+      organizer: "организатор",
+      manager: "руководство",
+      viewer: "наблюдатель",
+    };
+
+    if (rights.role === "project_lead") {
+      return "проект: " + (Array.isArray(rights.projects) && rights.projects.length
+        ? rights.projects.map(function (key) {
+            return project(key).name;
+          }).join(", ")
+        : "—");
+    }
+    return labels[rights.role] || rights.role || "пользователь";
   }
 
   function stopEvent(event) {
@@ -74,25 +174,6 @@
     if (typeof event.stopImmediatePropagation === "function") {
       event.stopImmediatePropagation();
     }
-  }
-
-  function getBlockedMutationMessage(role, lessonType, action) {
-    if (role === "organizer") {
-      return action === "delete"
-        ? "Организатор может удалять только аренду (Vermietung)."
-        : "Организатор может изменять только аренду (Vermietung).";
-    }
-    if (role === "editor" && lessonType === "group") {
-      return action === "delete"
-        ? "Недостаточно прав для удаления групповых занятий."
-        : "Групповые занятия доступны только для просмотра.";
-    }
-    if (role === "editor" && lessonType === "rental") {
-      return action === "delete"
-        ? "Недостаточно прав для удаления аренды (Vermietung)."
-        : "Аренда (Vermietung) доступна только для просмотра.";
-    }
-    return "Недостаточно прав для этого действия.";
   }
 
   function cancelUnauthorizedResize(event) {
@@ -110,13 +191,12 @@
     ensureBaseStyles();
     syncShellOffsets();
     ensureDomObserver();
-    applyRoleRestrictions(currentRole());
+    applyRoleRestrictions();
     syncShellOffsets();
     ensureResizeHandler();
   }
 
   function injectNav() {
-    var roleLabels;
     var nav;
     var editorTools;
     var statusPanel;
@@ -130,13 +210,6 @@
     if (!document.body || document.getElementById("schedgen-nav")) {
       return;
     }
-
-    roleLabels = {
-      admin: "администратор",
-      editor: "редактор",
-      organizer: "организатор",
-      viewer: "наблюдатель",
-    };
 
     nav = createElement("nav", "schedgen-nav");
     nav.id = "schedgen-nav";
@@ -173,7 +246,7 @@
         "nav-user",
         (window.DISPLAY_NAME || currentUser() || "Пользователь") +
           " (" +
-          (roleLabels[currentRole()] || currentRole() || "пользователь") +
+          roleLabel() +
           ")"
       )
     );
@@ -320,7 +393,6 @@
         "body.schedgen-readonly .drag-handle,",
         "body.schedgen-readonly [data-drag-handle] { pointer-events: none !important; }",
         'body.schedgen-readonly .activity-block[data-lesson-type="group"] { cursor: default !important; }',
-        'body[data-user-role="organizer"] #exportToExcel { display: none !important; }',
       ].join("\n")
     );
   }
@@ -333,38 +405,28 @@
     document.body.__authUiObserverAttached = true;
     new MutationObserver(function () {
       syncShellOffsets();
-      syncUiState(currentRole());
-      if (currentRole() === "editor" || currentRole() === "organizer") {
-        processGroupBlocks();
-      }
+      syncUiState();
+      processForeignBlocks();
     }).observe(document.body, { childList: true, subtree: true });
   }
 
-  function applyRoleRestrictions(role) {
-    if (role === "editor" || role === "organizer") {
-      attachEditorEventGuards();
-      processGroupBlocks();
-    }
-    syncUiState(role);
+  function applyRoleRestrictions() {
+    attachEditorEventGuards();
+    syncUiState();
+    processForeignBlocks();
   }
 
-  function syncUiState(role) {
-    document.body.setAttribute("data-user-role", role || "viewer");
-    toggleSelectors(HIDE_SELECTORS.viewer, role === "viewer");
-    toggleSelectors(HIDE_SELECTORS.organizer, role === "organizer");
-    toggleSelectors(HIDE_SELECTORS.editor, role === "editor");
-    toggleSelectors(
-      EDIT_SELECTORS,
-      role === "viewer" || (isEditableRole(role) && !isEditMode)
-    );
-    toggleSelectors(ADMIN_EDIT_SELECTORS, role !== "admin" || !isEditMode);
+  function syncUiState() {
+    var readonly = !canEditNow();
 
-    document.body.classList.toggle(
-      "schedgen-readonly",
-      role === "viewer" || (isEditableRole(role) && !isEditMode)
-    );
+    document.body.setAttribute("data-user-role", currentRole());
+    toggleSelectors(VIEW_ONLY_SELECTORS, !isEditableRole());
+    toggleSelectors(ADMIN_SELECTORS, currentRole() !== "admin");
+    toggleSelectors(EDIT_SELECTORS, readonly);
+    toggleSelectors(ADMIN_EDIT_SELECTORS, currentRole() !== "admin" || readonly);
+    document.body.classList.toggle("schedgen-readonly", readonly);
 
-    if (!canEditNow(role)) {
+    if (readonly) {
       deactivateEditModes();
     }
   }
@@ -389,6 +451,14 @@
     }
   }
 
+  function foreignBlock(event) {
+    var block = event.target && event.target.closest ? event.target.closest(".activity-block") : null;
+
+    return block && canEditNow() && !canMutate(block) ? block : null;
+  }
+
+  // Blocks of other layers in the edit mode: no gesture starts, a deletion is refused with
+  // the reason, a double click opens the card of the record instead of the edit dialog.
   function attachEditorEventGuards() {
     if (document.body.__editorGuardAttached) {
       return;
@@ -399,15 +469,9 @@
     document.addEventListener(
       "mousedown",
       function (event) {
-        var role = currentRole();
-        var block = event.target.closest
-          ? event.target.closest(".activity-block")
-          : null;
-
-        if (!block || !canEditNow(role) || canMutateBlock(role, block)) {
+        if (!foreignBlock(event) || event.button === 2) {
           return;
         }
-
         cancelUnauthorizedResize(event);
         stopEvent(event);
       },
@@ -417,24 +481,13 @@
     document.addEventListener(
       "click",
       function (event) {
-        var role = currentRole();
-        var block = event.target.closest
-          ? event.target.closest(".activity-block")
-          : null;
-        var lessonType;
+        var block = foreignBlock(event);
 
-        if (
-          !block ||
-          !canEditNow(role) ||
-          !document.body.classList.contains("delete-mode") ||
-          canMutateBlock(role, block)
-        ) {
+        if (!block || !document.body.classList.contains("delete-mode")) {
           return;
         }
-
-        lessonType = getBlockLessonType(block);
         stopEvent(event);
-        alert(getBlockedMutationMessage(role, lessonType, "delete"));
+        alert(deniedMessage(block, "delete"));
       },
       true
     );
@@ -442,43 +495,34 @@
     document.addEventListener(
       "dblclick",
       function (event) {
-        var role = currentRole();
-        var block = event.target.closest
-          ? event.target.closest(".activity-block")
-          : null;
-        var lessonType;
+        var block = foreignBlock(event);
 
-        if (!block || !canEditNow(role) || canMutateBlock(role, block)) {
+        if (!block) {
           return;
         }
-
-        lessonType = getBlockLessonType(block);
         stopEvent(event);
-        if (lessonType === "group") {
-          showReadOnlyBlockInfo(block);
-          return;
+        if (window.SchedGenProjectUI) {
+          window.SchedGenProjectUI.showCard(block);
+        } else {
+          alert(deniedMessage(block, "edit"));
         }
-        alert(getBlockedMutationMessage(role, lessonType, "edit"));
       },
       true
     );
   }
 
-  function processGroupBlocks() {
-    document
-      .querySelectorAll('.activity-block[data-lesson-type="group"]')
-      .forEach(function (block) {
-        block.setAttribute("draggable", "false");
-        block.style.cursor =
-          canEditNow(currentRole()) && !canMutateBlock(currentRole(), block)
-            ? "default"
-            : "";
-        block
-          .querySelectorAll(".drag-handle,[data-drag-handle]")
-          .forEach(function (handle) {
-            handle.style.pointerEvents = "none";
-          });
-      });
+  // In the edit mode a block the user may not change shows no move cursor.
+  function processForeignBlocks() {
+    if (!canEditNow()) {
+      return;
+    }
+    document.querySelectorAll(".activity-block").forEach(function (block) {
+      var cursor = canMutate(block) ? "" : "default";
+
+      if (block.style.cursor !== cursor) {
+        block.style.cursor = cursor;
+      }
+    });
   }
 
   function refreshCompactRowsAfterEditModeChange() {
@@ -504,7 +548,8 @@
     }
 
     isEditMode = !!enabled;
-    syncUiState(currentRole());
+    syncUiState();
+    processForeignBlocks();
     if (
       window.ScheduleSearch &&
       typeof window.ScheduleSearch.handleEditModeChange === "function"
@@ -521,102 +566,18 @@
     }
   }
 
-  function getBlockInfo(blockElement) {
-    var parts = blockElement.innerHTML.split("<br>").map(function (part) {
-      return part.replace(/<[^>]+>/g, "").trim();
-    });
-
-    return {
-      subject: parts[0] || blockElement.dataset.subject || "Не указано",
-      teacher: parts[1] || blockElement.dataset.teacher || "Не указано",
-      students:
-        parts[2] ||
-        blockElement.dataset.students ||
-        blockElement.dataset.group ||
-        "Не указано",
-      room: parts[3] || blockElement.dataset.room || "Не указано",
-      time:
-        parts[4] || blockElement.dataset.time || blockElement.textContent.trim(),
-    };
-  }
-
-  function showReadOnlyBlockInfo(blockElement) {
-    var oldOverlay = document.getElementById("readonly-block-overlay");
-    var info;
-    var overlay;
-    var modal;
-    var closeButton;
-
-    if (oldOverlay) {
-      oldOverlay.remove();
-    }
-
-    info = getBlockInfo(blockElement);
-    overlay = document.createElement("div");
-    overlay.id = "readonly-block-overlay";
-    overlay.style.cssText =
-      "position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex;" +
-      " align-items: center; justify-content: center; z-index: 10001;";
-
-    modal = document.createElement("div");
-    modal.style.cssText =
-      "background: #fff; border-radius: 8px; padding: 20px; max-width: 420px;" +
-      " width: 90%; box-shadow: 0 8px 24px rgba(0,0,0,.25); font-family: sans-serif;";
-
-    modal.innerHTML =
-      "<h3 style=\"margin:0 0 12px\">Информация о занятии</h3>" +
-      "<p><strong>Предмет:</strong> " +
-      escapeHtml(info.subject) +
-      "</p>" +
-      "<p><strong>Группа/ученики:</strong> " +
-      escapeHtml(info.students) +
-      "</p>" +
-      "<p><strong>Преподаватель:</strong> " +
-      escapeHtml(info.teacher) +
-      "</p>" +
-      "<p><strong>Кабинет:</strong> " +
-      escapeHtml(info.room) +
-      "</p>" +
-      "<p><strong>Время:</strong> " +
-      escapeHtml(info.time) +
-      "</p>";
-
-    closeButton = createElement("button", null, "Закрыть");
-    closeButton.type = "button";
-    closeButton.style.cssText =
-      "margin-top: 8px; padding: 8px 14px; border: none; border-radius: 4px;" +
-      " background: #1a73e8; color: #fff; cursor: pointer;";
-    closeButton.addEventListener("click", function () {
-      overlay.remove();
-    });
-
-    overlay.addEventListener("click", function (event) {
-      if (event.target === overlay) {
-        overlay.remove();
-      }
-    });
-
-    modal.appendChild(closeButton);
-    overlay.appendChild(modal);
-    document.body.appendChild(overlay);
-  }
-
-  function escapeHtml(value) {
-    return String(value)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
   window.SchedGenAuthUI = {
     init: init,
     currentRole: currentRole,
     currentUser: currentUser,
+    access: access,
     isEditableRole: isEditableRole,
-    canMutateBlock: canMutateBlock,
-    canMutateType: canMutateType,
+    canMutate: canMutate,
+    canAddCatalog: canAddCatalog,
+    deniedMessage: deniedMessage,
+    typeLabel: typeLabel,
+    project: project,
+    bookingProjects: bookingProjects,
     getBlockLessonType: getBlockLessonType,
     isEditMode: function () {
       return isEditMode;

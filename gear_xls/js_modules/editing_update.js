@@ -100,13 +100,14 @@ function initBlockEditing() {
 // Сохранение идёт через SchedGenLessonEdit (static/lesson_edit.js): блок перерисовывается
 // по ответу сервера, диалог сам DOM расписания не меняет.
 function openEditDialog(block, origLeft, origTop, building) {
-    if (
-        typeof window.USER_ROLE !== 'undefined' &&
-        window.USER_ROLE === 'organizer' &&
-        block &&
-        block.getAttribute('data-lesson-type') !== 'rental'
-    ) {
-        alert("Организатор может редактировать только аренду (Vermietung).");
+    var authUi = window.SchedGenAuthUI;
+    // A block of another layer opens its card (static/project_ui.js) instead of the dialog.
+    if (authUi && block && !authUi.canMutate(block)) {
+        if (window.SchedGenProjectUI) {
+            window.SchedGenProjectUI.showCard(block);
+        } else {
+            alert(authUi.deniedMessage(block, 'edit'));
+        }
         return;
     }
 
@@ -170,10 +171,15 @@ function openEditDialog(block, origLeft, origTop, building) {
         return `<option value="${b}" ${currentBuilding === b ? 'selected' : ''}>${b}</option>`;
     }).join('');
 
+    // Подписи полей по типу: аренда и бронь проекта называют их по-своему
+    var fieldLabels = window.SchedGenProjectUI
+        ? window.SchedGenProjectUI.fieldLabels(originalLessonType)
+        : ['Предмет:', 'Преподаватель:', 'Группа/Ученики:'];
+
     // Создаем HTML диалогового окна
     var dialogHTML = `
         <div class="edit-dialog" onclick="event.stopPropagation();">
-            <h3>Редактирование занятия</h3>
+            <h3>${originalLessonType === 'project' ? 'Редактирование брони' : 'Редактирование занятия'}</h3>
             <form id="edit-form">
                 <label>
                     Здание:
@@ -182,15 +188,15 @@ function openEditDialog(block, origLeft, origTop, building) {
                     </select>
                 </label>
                 <label>
-                    ${originalLessonType === 'rental' ? 'Название аренды:' : 'Предмет:'}
+                    ${fieldLabels[0]}
                     <input type="text" id="edit-subject" value="${escapeEditField(subject)}" required>
                 </label>
                 <label>
-                    ${originalLessonType === 'rental' ? 'Арендатор / контакт:' : 'Преподаватель:'}
+                    ${fieldLabels[1]}
                     <input type="text" id="edit-teacher" value="${escapeEditField(teacher)}">
                 </label>
                 <label>
-                    ${originalLessonType === 'rental' ? 'Описание / организация:' : 'Группа/Ученики:'}
+                    ${fieldLabels[2]}
                     <input type="text" id="edit-students" value="${escapeEditField(students)}">
                 </label>
                 <label>
@@ -256,11 +262,10 @@ function openEditDialog(block, origLeft, origTop, building) {
             _editForm.insertBefore(_editDatesSection, _editButtonRow);
         }
 
-        // Кнопка «Сделать регулярным» после button-row
-        var _currentRole = typeof window.USER_ROLE !== 'undefined' ? window.USER_ROLE : '';
-        var _allowedConvertRoles = ['admin', 'editor'];
-        if (_editButtonRow && editSession && _allowedConvertRoles.indexOf(_currentRole) !== -1) {
-            window.TrialUI.renderConvertButton(block, _currentRole, _editButtonRow.parentNode, function () {
+        // Кнопка «Сделать регулярным» после button-row: пробное становится индивидуальным
+        var _canConvert = !!(authUi && authUi.canMutate(block) && authUi.canMutate({ lesson_type: 'individual' }));
+        if (_editButtonRow && editSession && _canConvert) {
+            window.TrialUI.renderConvertButton(block, authUi.currentRole(), _editButtonRow.parentNode, function () {
                 return editSession.convert(closeDialog);
             });
         }
