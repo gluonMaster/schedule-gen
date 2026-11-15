@@ -9,6 +9,7 @@
 import logging
 from .html_structure_generator import HTMLStructureGenerator
 from .html_table_generator import HTMLTableGenerator
+from gear_xls import i18n
 from gear_xls.day_constants import WEB_EDITOR_DAYS
 
 # Настройка логирования
@@ -49,20 +50,21 @@ class HTMLCoordinator:
         
         logger.debug(f"Инициализирован HTMLCoordinator: interval={time_interval}, border={border_width}")
     
-    def render_document(self, buildings, spiski_data=None):
+    def render_document(self, buildings, spiski_data=None, lang=i18n.DEFAULT_LANG):
         """
         Возвращает HTML документ каркаса расписания строкой (без блоков занятий).
         
         Args:
             buildings (dict): Структура расписания по зданиям
             spiski_data (dict): Справочники для диалогов (spiskiData)
+            lang (str): Язык интерфейса страницы (gear_xls.i18n)
             
         Returns:
             str: HTML документ
         """
         # Валидация входных данных
         if not self._validate_buildings_data(buildings):
-            raise ValueError("Некорректные данные расписания")
+            raise ValueError("Invalid schedule data")
         
         # Определение времени сетки
         grid_start, grid_end = self._determine_grid_bounds(buildings)
@@ -71,27 +73,27 @@ class HTMLCoordinator:
         
         # 1. Генерация структуры документа
         html_parts.extend(self.structure_generator.generate_document_head(
-            grid_start, spiski_data=spiski_data, grid_end=grid_end))
+            grid_start, spiski_data=spiski_data, grid_end=grid_end, lang=lang))
         html_parts.append("<body>")
         
         # 2. Генерация панели управления
-        html_parts.extend(self.structure_generator.generate_control_panel())
+        html_parts.extend(self.structure_generator.generate_control_panel(lang))
         
         # 3. Генерация заголовка страницы
-        html_parts.extend(self.structure_generator.generate_page_header())
+        html_parts.extend(self.structure_generator.generate_page_header(lang))
         
         # 4. Генерация контента для каждого здания
         for building, data in buildings.items():
             if building.startswith("_"):
                 continue  # Пропускаем служебные ключи
             
-            html_parts.extend(self._generate_building_section(building, data, grid_start, grid_end))
+            html_parts.extend(self._generate_building_section(building, data, grid_start, grid_end, lang))
         
         # 5. Завершение документа
         html_parts.extend(self.structure_generator.generate_document_end())
         return "\n".join(html_parts)
     
-    def _generate_building_section(self, building_name, building_data, grid_start, grid_end):
+    def _generate_building_section(self, building_name, building_data, grid_start, grid_end, lang=i18n.DEFAULT_LANG):
         """
         Генерирует секцию HTML для одного здания.
         
@@ -107,7 +109,7 @@ class HTMLCoordinator:
         section_parts = []
         
         # Заголовок здания
-        section_parts.extend(self.structure_generator.generate_building_header(building_name))
+        section_parts.extend(self.structure_generator.generate_building_header(building_name, lang))
         
         # Расчет размеров контейнера
         container_width = self.structure_generator.calculate_container_width(
@@ -121,7 +123,7 @@ class HTMLCoordinator:
         
         # Генерация таблицы-сетки
         table_html = self.table_generator.generate_schedule_table(
-            building_data, self.days_order, grid_start, grid_end
+            building_data, self.days_order, grid_start, grid_end, lang
         )
         section_parts.append(table_html)
         

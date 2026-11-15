@@ -9,6 +9,8 @@
 import logging
 from html import escape as html_escape
 
+from gear_xls import i18n
+
 try:
     from ..utils import minutes_to_time
 except ImportError:
@@ -44,7 +46,7 @@ class HTMLTableGenerator:
         self.time_col_width = time_col_width
         logger.debug(f"Инициализирован HTMLTableGenerator: interval={time_interval}, time_col_width={time_col_width}")
     
-    def generate_schedule_table(self, building_data, days_order, grid_start, grid_end):
+    def generate_schedule_table(self, building_data, days_order, grid_start, grid_end, lang=i18n.DEFAULT_LANG):
         """
         Генерирует полную HTML таблицу-сетку расписания для здания.
         
@@ -61,7 +63,7 @@ class HTMLTableGenerator:
         
         table_parts = [
             '<table class="schedule-grid">',
-            self._generate_table_header(building_data, days_order),
+            self._generate_table_header(building_data, days_order, lang),
             self._generate_table_body(building_data, days_order, grid_start, num_rows),
             '</table>'
         ]
@@ -69,7 +71,7 @@ class HTMLTableGenerator:
         logger.debug(f"Сгенерирована таблица расписания: {num_rows} строк, {len(days_order)} дней")
         return "\n".join(table_parts)
     
-    def _generate_table_header(self, building_data, days_order):
+    def _generate_table_header(self, building_data, days_order, lang=i18n.DEFAULT_LANG):
         """
         Генерирует заголовок таблицы с днями и кабинетами.
         
@@ -83,7 +85,7 @@ class HTMLTableGenerator:
         header_parts = [
             "<thead>",
             "<tr>",
-            '<th class="time-cell">Время</th>'
+            f'<th class="time-cell">{i18n.t("schedule.grid.time", lang)}</th>'
         ]
         
         # Заголовки дней недели

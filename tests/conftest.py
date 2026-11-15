@@ -72,10 +72,12 @@ def schedule_api(tmp_path, monkeypatch):
         with db.open_db(db_path) as connection:
             yield connection
 
-    def client(login, role, projects=None):
+    def client(login, role, projects=None, lang=None):
         test_client = routes.app.test_client()
         with test_client.session_transaction() as session:
             session.update(login=login, display_name=login.title(), role=role, projects=list(projects or []))
+            if lang is not None:  # a session made before phase 05 has no language
+                session["lang"] = lang
         return test_client
 
     def seed(record, today=API_TODAY):

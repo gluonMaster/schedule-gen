@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installI18n } = require('./i18n_shim');
 const started = performance.now();
 const root = path.resolve(__dirname, '..');
 
@@ -85,6 +86,7 @@ const context = vm.createContext({
     fetch: async url => { requests.push(url); throw new Error('no requests expected: ' + url); },
 });
 context.window = context;
+installI18n(context); // the Russian texts of the pages (gear_xls/i18n)
 // The rights of the page as gear_xls/access.py gives them (window.SCHEDGEN_ACCESS).
 const ACCESS = {
     editor: { role: 'editor', types: ['individual', 'nachhilfe', 'project', 'trial'], projects: '*', can_edit: true, hide_students: false },

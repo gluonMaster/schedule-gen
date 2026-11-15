@@ -22,7 +22,7 @@ function removeColumn(building, day, colIndex) {
     // Step 2: Guard: do not remove the last column of a day.
     var dayHeaders = Array.from(table.querySelectorAll('thead th.day-' + day));
     if (dayHeaders.length <= 1) {
-        alert('Невозможно удалить последнюю колонку дня ' + day);
+        alert(t('schedule.column.last', { day: day }));
         return;
     }
 
@@ -220,7 +220,7 @@ function _attachDeleteButtonToHeader(th) {
     // extractRoomFromDayHeader() parses headerElement.innerHTML and would include the button text.
     // Render the "×" via CSS ::before instead.
     btn.textContent = '';
-    btn.title = 'Удалить колонку';
+    btn.title = t('schedule.column.delete');
 
     btn.addEventListener('click', function(e) {
         e.stopPropagation();
@@ -240,7 +240,7 @@ function _attachAddButtonToHeader(th) {
     // extractRoomFromDayHeader() parses innerHTML and would include that text.
     // Render '+' via CSS ::before instead.
     btn.textContent = '';
-    btn.title = 'Добавить колонку';
+    btn.title = t('schedule.column.add');
 
     btn.addEventListener('click', function(e) {
         e.stopPropagation();
@@ -296,12 +296,12 @@ function _onDeleteColumnClick(th) {
 
     // Guard: last column
     if (dayHeaders.length <= 1) {
-        alert('Невозможно удалить последнюю колонку дня ' + day);
+        alert(t('schedule.column.last', { day: day }));
         return;
     }
 
     var room = extractRoomFromDayHeader(th, day);
-    var confirmed = confirm('Удалить колонку ' + day + ' ' + room + '? Все блоки в этой колонке будут удалены.');
+    var confirmed = confirm(t('schedule.column.confirm_delete', { day: day, room: room }));
     if (!confirmed) return;
 
     // The server deletes the column with its lessons; the page column goes after its answer.

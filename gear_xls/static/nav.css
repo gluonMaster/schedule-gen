@@ -287,3 +287,37 @@ body.schedgen-nav-active .schedule-container {
     color: #ccc;
     white-space: nowrap;
 }
+
+/* RU / DE: two small segments, the active language highlighted. */
+.nav-lang {
+    display: inline-flex;
+    border: 1px solid rgba(255,255,255,.35);
+    border-radius: 4px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.nav-lang-btn {
+    background: transparent;
+    border: 0;
+    color: #aab2c5;
+    padding: 4px 8px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.nav-lang-btn + .nav-lang-btn {
+    border-left: 1px solid rgba(255,255,255,.35);
+}
+
+.nav-lang-btn:hover {
+    background: rgba(255,255,255,.16);
+    color: #fff;
+}
+
+.nav-lang-btn.active {
+    background: rgba(170,212,245,.25);
+    color: #fff;
+    cursor: default;
+}

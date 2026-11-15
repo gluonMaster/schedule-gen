@@ -191,9 +191,9 @@ function createAutocompleteInput(inputElement, items, options) {
         // Show confirmation using existing showMenuConfirmModal pattern.
         // We need a version with custom button labels. Build a lightweight inline modal.
         _showAddConfirmModal(
-            'Данное значение отсутствует в списке. Добавить введённое Вами значение как ещё один элемент списка?',
-            'Да, добавить',
-            'Нет',
+            tHtml('dialogs.catalog.add_question'),
+            tHtml('dialogs.catalog.add_yes'),
+            tHtml('dialogs.catalog.add_no'),
             function() {
                 // "Yes" — add to in-memory list.
                 addItem(val);

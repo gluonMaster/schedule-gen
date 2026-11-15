@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  var t = window.SchedGenI18n.t;
+
   // Project bookings on the editor page: their look (CSS by the attributes lesson_render.js
   // sets: data-project, data-project-label, data-has-comment), the card of any block on a
   // right click, the booking parts of the create and edit dialogs and the text of a
@@ -11,17 +13,17 @@
   var TINT = 0.82;
   var STYLE_ID = "schedgen-project-styles";
   var CARD_ID = "schedgen-lesson-card";
-  var BOOKING_DATES = { frequency: "Регулярность брони:", dates: "Даты брони:" };
+  var BOOKING_DATES = { frequency: t("dialogs.booking.frequency"), dates: t("dialogs.booking.dates") };
   var FIELD_LABELS = {
-    project: ["Название:", "Ответственный / контакт:", "Участники:"],
-    rental: ["Название аренды:", "Арендатор / контакт:", "Описание / организация:"],
+    project: [t("dialogs.booking.field_subject"), t("dialogs.booking.field_teacher"), t("dialogs.booking.field_students")],
+    rental: [t("dialogs.rental.field_subject"), t("dialogs.rental.field_teacher"), t("dialogs.rental.field_students")],
   };
-  var DEFAULT_FIELD_LABELS = ["Предмет:", "Преподаватель:", "Группа/Ученики:"];
+  var DEFAULT_FIELD_LABELS = [t("dialogs.field.subject"), t("dialogs.field.teacher"), t("dialogs.field.students")];
   var CARD_LABELS = {
-    project: { teacher: "Ответственный / контакт", students: "Участники" },
-    rental: { teacher: "Арендатор / контакт", students: "Описание / организация" },
+    project: { teacher: t("dialogs.card.booking_teacher"), students: t("dialogs.card.booking_students") },
+    rental: { teacher: t("dialogs.card.rental_teacher"), students: t("dialogs.card.rental_students") },
   };
-  var DEFAULT_CARD_LABELS = { teacher: "Преподаватель", students: "Группа / ученики" };
+  var DEFAULT_CARD_LABELS = { teacher: t("dialogs.card.teacher"), students: t("dialogs.card.students") };
   // A speech bubble, painted in the project color through the mask.
   var COMMENT_ICON =
     "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14'%3E" +
@@ -119,9 +121,11 @@
     var dates = lesson.lesson_type === "trial" ? lesson.trial_dates : lesson.rental_dates;
     var shown = (Array.isArray(dates) ? dates : []).map(formatDate).join(", ");
 
-    if (lesson.lesson_type === "trial") return "пробное: " + (shown || "даты не указаны");
-    if ((lesson.lesson_type === "rental" || lesson.lesson_type === "project") && shown) return "по датам: " + shown;
-    return "еженедельно";
+    if (lesson.lesson_type === "trial") return t("dialogs.card.trial_dates", { dates: shown || t("dialogs.card.no_dates") });
+    if ((lesson.lesson_type === "rental" || lesson.lesson_type === "project") && shown) {
+      return t("dialogs.card.by_dates", { dates: shown });
+    }
+    return t("dialogs.card.weekly");
   }
 
   function element(tag, className, text) {
@@ -194,7 +198,7 @@
     card.appendChild(element("h3", null, lesson.subject || "—"));
     if (type === "project") {
       info = auth().project(lesson.project);
-      kind = element("span", "lesson-card-kind", "Бронь проекта · " + info.name);
+      kind = element("span", "lesson-card-kind", t("dialogs.card.booking_kind", { project: info.name }));
       kind.style.background = info.color;
       kind.style.color = "#fff";
     } else {
@@ -203,25 +207,25 @@
     card.appendChild(kind);
     list = element("dl");
     addRow(list, labels.teacher, lesson.teacher);
-    addRow(list, labels.students, lesson.students_hidden ? "скрыто" : lesson.students);
-    addRow(list, "Аудитория", (lesson.building || "") + " " + (lesson.room || ""));
-    addRow(list, "Время", (lesson.day || "") + " " + (lesson.start_time || "") + "–" + (lesson.end_time || ""));
-    addRow(list, "Регулярность", regularity(lesson));
+    addRow(list, labels.students, lesson.students_hidden ? t("dialogs.card.hidden") : lesson.students);
+    addRow(list, t("dialogs.card.room"), (lesson.building || "") + " " + (lesson.room || ""));
+    addRow(list, t("dialogs.card.time"), (lesson.day || "") + " " + (lesson.start_time || "") + "–" + (lesson.end_time || ""));
+    addRow(list, t("dialogs.card.regularity"), regularity(lesson));
     card.appendChild(list);
     if (type === "project") {
-      card.appendChild(element("div", null, "Комментарий:")).style.cssText = "font-size:13px;color:#607d8b;margin-bottom:4px;";
-      card.appendChild(element("div", "lesson-card-comment" + (lesson.comment ? "" : " lesson-card-empty"), lesson.comment || "нет"));
+      card.appendChild(element("div", null, t("dialogs.comment.label"))).style.cssText = "font-size:13px;color:#607d8b;margin-bottom:4px;";
+      card.appendChild(element("div", "lesson-card-comment" + (lesson.comment ? "" : " lesson-card-empty"), lesson.comment || t("dialogs.card.no_comment")));
     }
     buttons = element("div", "lesson-card-buttons");
     if (canEditFromCard(lesson)) {
-      edit = element("button", "lesson-card-edit", "Изменить");
+      edit = element("button", "lesson-card-edit", t("dialogs.card.edit"));
       edit.type = "button";
       edit.addEventListener("click", function () {
         openEditor(lesson);
       });
       buttons.appendChild(edit);
     }
-    close = element("button", "lesson-card-close", "Закрыть");
+    close = element("button", "lesson-card-close", t("common.action.close"));
     close.type = "button";
     close.addEventListener("click", closeCard);
     buttons.appendChild(close);
@@ -282,7 +286,7 @@
   // Options of the type choice: one per project the user may book.
   function typeOptions() {
     return auth() ? auth().bookingProjects().map(function (project) {
-      return { value: "project:" + project.key, label: "Проект: " + project.name };
+      return { value: "project:" + project.key, label: t("dialogs.type.project", { project: project.name }) };
     }) : [];
   }
 
@@ -298,15 +302,15 @@
     var area = element("textarea");
 
     label.id = id + "-wrapper";
-    label.appendChild(document.createTextNode("Комментарий:"));
+    label.appendChild(document.createTextNode(t("dialogs.comment.label")));
     area.id = id;
     area.rows = 3;
     area.maxLength = COMMENT_MAX;
     area.setAttribute("maxlength", String(COMMENT_MAX));
-    area.placeholder = "О чём мероприятие; виден всем в карточке брони (правый клик)";
+    area.placeholder = t("dialogs.comment.placeholder");
     area.value = value || "";
     label.appendChild(area);
-    label.appendChild(element("small", null, "До " + COMMENT_MAX + " символов."));
+    label.appendChild(element("small", null, t("dialogs.comment.limit", { max: COMMENT_MAX })));
     return label;
   }
 
@@ -321,7 +325,7 @@
 
   function commentError(form, selector) {
     return commentValue(form, selector).length > COMMENT_MAX
-      ? "Комментарий длиннее " + COMMENT_MAX + " символов."
+      ? t("dialogs.comment.too_long", { max: COMMENT_MAX })
       : null;
   }
 
@@ -390,7 +394,7 @@
   }
 
   function validateCreate(form, day) {
-    return window.TrialUI.validateRentalDates(form.querySelector("#create-booking-dates-section"), day, "брони") ||
+    return window.TrialUI.validateRentalDates(form.querySelector("#create-booking-dates-section"), day, "booking") ||
       commentError(form, "#new-comment");
   }
 
@@ -401,7 +405,7 @@
 
     if (!form || !lesson || form.querySelector("#edit-booking-dates-section")) return;
     injectStyles();
-    info = element("div", "project-edit-info", "Проект: " + auth().project(lesson.project).name + " (тип и проект не меняются)");
+    info = element("div", "project-edit-info", t("dialogs.booking.edit_info", { project: auth().project(lesson.project).name }));
     form.insertBefore(info, form.firstChild);
     dates = window.TrialUI.buildRentalDatesSection(lesson.rental_dates || [], BOOKING_DATES);
     dates.id = "edit-booking-dates-section";
@@ -418,7 +422,7 @@
   }
 
   function validateEdit(form, lesson) {
-    return window.TrialUI.validateRentalDates(form.querySelector("#edit-booking-dates-section"), lesson.day, "брони") ||
+    return window.TrialUI.validateRentalDates(form.querySelector("#edit-booking-dates-section"), lesson.day, "booking") ||
       commentError(form, "#edit-comment");
   }
 
@@ -437,7 +441,7 @@
 
       if (seen[otherId]) return null;
       seen[otherId] = true;
-      if (!other) return "• " + conflict.day + " " + conflict.start + "–" + conflict.end + ": другая запись";
+      if (!other) return t("dialogs.occupied.unknown_line", { day: conflict.day, start: conflict.start, end: conflict.end });
       when = other.day + " " + other.start_time + "–" + other.end_time;
       if ((other.lesson_type === "rental" || other.lesson_type === "project") && (other.rental_dates || []).length) {
         when += " (" + other.rental_dates.map(formatDate).join(", ") + ")";
@@ -445,8 +449,8 @@
       if (other.lesson_type === "trial" && (other.trial_dates || []).length) {
         when += " (" + other.trial_dates.map(formatDate).join(", ") + ")";
       }
-      return "• «" + (other.subject || "—") + "» (" + auth().typeLabel(other) + "), " + when + ", " +
-        other.building + " " + other.room;
+      return t("dialogs.occupied.line", { subject: other.subject || "—", type: auth().typeLabel(other), when: when,
+        place: other.building + " " + other.room });
     }).filter(Boolean);
   }
 
@@ -454,17 +458,17 @@
   function occupiedText(data, lesson) {
     var lines = occupiedLines(data, lesson);
 
-    return (data && data.error ? data.error : "Аудитория в это время уже занята.") +
-      (lines.length ? "\nЗанято:\n" + lines.join("\n") : "") +
-      "\nВаш ввод остаётся в форме.";
+    return (data && data.error ? data.error : t("dialogs.occupied.default")) +
+      (lines.length ? "\n" + t("dialogs.occupied.list", { lines: lines.join("\n") }) : "") +
+      "\n" + t("dialogs.occupied.input_kept");
   }
 
-  // The notice of a gesture rolled back: «… не сохранено: аудитория занята …».
+  // The notice of a gesture rolled back: "<not saved>: the room is occupied ...".
   function occupiedNotice(data, lesson, notSaved) {
     var lines = occupiedLines(data, lesson);
+    var params = { not_saved: String(notSaved || t("edit.not_saved.change")).replace(/\.$/, ""), lines: lines.join("\n") };
 
-    return String(notSaved || "Изменение не сохранено.").replace(/\.$/, "") + ": аудитория занята" +
-      (lines.length ? ":\n" + lines.join("\n") : ".");
+    return t(lines.length ? "dialogs.occupied.notice_lines" : "dialogs.occupied.notice", params);
   }
 
   function init() {

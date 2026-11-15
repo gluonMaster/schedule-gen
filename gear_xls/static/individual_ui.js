@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  var t = window.SchedGenI18n.t;
+
   // Create and edit dialog helpers of the lesson types with dates and rights: the type
   // choice by the rights of the page (SchedGenAuthUI), the trial and rental date sections,
   // the booking parts (static/project_ui.js), the lesson fields of a form and their checks.
@@ -38,9 +40,9 @@
       return auth().canMutate({ lesson_type: type });
     };
 
-    if (can("group") || can("individual") || can("nachhilfe")) options.push({ value: "", label: "Авто (по предмету)" });
-    if (can("trial")) options.push({ value: "trial", label: "Пробное / разовое (trial)" });
-    if (can("rental")) options.push({ value: "rental", label: "Аренда (Vermietung)" });
+    if (can("group") || can("individual") || can("nachhilfe")) options.push({ value: "", label: t("dialogs.type.auto") });
+    if (can("trial")) options.push({ value: "trial", label: t("dialogs.type.trial") });
+    if (can("rental")) options.push({ value: "rental", label: t("dialogs.type.rental") });
     return projectUi() ? options.concat(projectUi().typeOptions()) : options;
   }
 
@@ -86,7 +88,7 @@
 
       typeWrapper = document.createElement("label");
       typeWrapper.id = "create-lesson-type-wrapper";
-      typeWrapper.textContent = "Тип занятия:";
+      typeWrapper.textContent = t("dialogs.type.label");
 
       typeSelect = document.createElement("select");
       typeSelect.id = "new-lesson-type";
@@ -173,7 +175,7 @@
     if (isRental && subjectField && !subjectField.value.trim()) subjectField.value = "Vermietung";
     labels = projectUi()
       ? projectUi().fieldLabels(isProject ? "project" : isRental ? "rental" : "")
-      : ["Предмет:", "Преподаватель:", "Группа/Ученики:"];
+      : [t("dialogs.field.subject"), t("dialogs.field.teacher"), t("dialogs.field.students")];
     ["#new-subject", "#new-teacher", "#new-students"].forEach(function (selector, index) {
       var field = form.querySelector(selector);
       var label = field && field.closest("label");
@@ -182,12 +184,12 @@
     if (typeHint) {
       typeHint.textContent =
         isProject
-          ? "Бронь помещения проектом. Цвет задаёт проект; комментарий виден в карточке брони (правый клик)."
+          ? t("dialogs.type.hint_project")
           : isRental
-          ? "Одна запись — одно помещение. Время окончания — конец брони."
+          ? t("dialogs.type.hint_rental")
           : isTrial
-            ? "Для trial-занятия ниже нужно указать одну или несколько дат проведения."
-            : "Оставьте авто-режим для обычного индивидуального или группового занятия.";
+            ? t("dialogs.type.hint_trial")
+            : t("dialogs.type.hint_auto");
     }
 
     if (isTrial) {
@@ -389,7 +391,7 @@
       return error;
     }
     if (resolveCreateLessonType(form) === "trial" && collectCreateTrialDates(form).length === 0) {
-      return "Для trial-занятия нужно указать хотя бы одну дату проведения.";
+      return t("dialogs.trial.no_date");
     }
     if (resolveCreateLessonType(form) === "rental") {
       return window.TrialUI.validateRentalDates(form.querySelector("#create-rental-dates-section"), getFieldValue(form, "#new-day"));
@@ -398,7 +400,7 @@
       return projectUi().validateCreate(form, getFieldValue(form, "#new-day"));
     }
     if (getFieldValue(form, "#new-day") === "So" && resolveCreateLessonType(form) !== "trial") {
-      return "Воскресенье доступно только для trial-занятий.";
+      return t("dialogs.trial.sunday_only");
     }
     return null;
   }
@@ -422,7 +424,7 @@
       return projectUi().validateEdit(form, lesson);
     }
     if (lesson.lesson_type === "trial" && collectEditTrialDates(form).length === 0) {
-      return "Для trial-занятия нужно указать хотя бы одну дату проведения.";
+      return t("dialogs.trial.no_date");
     }
     return null;
   }
@@ -431,16 +433,16 @@
     var timeInfo = parseTimeRange(timeRange);
 
     if (!building || !day || !room || !subject) {
-      return "Пожалуйста, заполните обязательные поля занятия.";
+      return t("dialogs.lesson.required");
     }
     if (/[<>&"']/.test(room)) {
-      return "Название кабинета содержит недопустимые символы: < > & \" '.";
+      return t("dialogs.room.invalid_chars_period");
     }
     if (!timeInfo) {
-      return "Пожалуйста, введите время в формате ЧЧ:ММ-ЧЧ:ММ.";
+      return t("dialogs.time.format_period");
     }
     if (timeInfo.start_row < 0 || timeInfo.row_span < 1) {
-      return "Время занятия выходит за пределы сетки расписания.";
+      return t("dialogs.time.outside_grid");
     }
     return null;
   }

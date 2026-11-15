@@ -1,0 +1,39 @@
+{
+  "common.login.heading": {"ru": "Вход", "de": "Anmelden"},
+  "common.login.user": {"ru": "Логин", "de": "Benutzername"},
+  "common.login.password": {"ru": "Пароль", "de": "Passwort"},
+  "common.login.submit": {"ru": "Войти", "de": "Anmelden"},
+  "common.login.error": {"ru": "Неверный логин или пароль", "de": "Benutzername oder Passwort falsch"},
+
+  "common.nav.schedule": {"ru": "Расписание", "de": "Stundenplan"},
+  "common.nav.rooms": {"ru": "Аудитории", "de": "Räume"},
+  "common.nav.user": {"ru": "Пользователь", "de": "Benutzer"},
+  "common.nav.logout": {"ru": "Выйти", "de": "Abmelden"},
+  "common.lang.switch": {"ru": "Язык интерфейса", "de": "Sprache der Oberfläche"},
+  "common.lang.confirm_discard": {"ru": "Открыта форма с введёнными данными. При смене языка страница перезагрузится, и ввод не сохранится. Сменить язык?", "de": "Ein Formular mit Eingaben ist geöffnet. Beim Sprachwechsel wird die Seite neu geladen, und die Eingaben gehen verloren. Sprache wechseln?"},
+  "common.lang.failed": {"ru": "Не удалось сменить язык. Проверьте связь с сервером.", "de": "Die Sprache konnte nicht gewechselt werden. Prüfen Sie die Verbindung zum Server."},
+
+  "common.role.admin": {"ru": "администратор", "de": "Administration"},
+  "common.role.editor": {"ru": "редактор", "de": "Bearbeitung"},
+  "common.role.organizer": {"ru": "организатор", "de": "Organisation"},
+  "common.role.manager": {"ru": "руководство", "de": "Geschäftsführung"},
+  "common.role.viewer": {"ru": "наблюдатель", "de": "nur Ansicht"},
+  "common.role.project_lead": {"ru": "проект: {projects}", "de": "Projekt: {projects}"},
+  "common.role.user": {"ru": "пользователь", "de": "Benutzer"},
+
+  "common.type.group": {"ru": "групповое занятие", "de": "Gruppenunterricht"},
+  "common.type.individual": {"ru": "индивидуальное занятие", "de": "Einzelunterricht"},
+  "common.type.trial": {"ru": "пробное занятие", "de": "Probestunde"},
+  "common.type.rental": {"ru": "аренда (Vermietung)", "de": "Vermietung"},
+  "common.type.project": {"ru": "бронь проекта", "de": "Projektbuchung"},
+  "common.type.project_named": {"ru": "бронь проекта «{project}»", "de": "Projektbuchung „{project}“"},
+
+  "common.denied.create": {"ru": "Недостаточно прав: ваша роль не может создавать эту запись ({type}).", "de": "Keine Berechtigung: Ihre Rolle darf diesen Eintrag nicht anlegen ({type})."},
+  "common.denied.edit": {"ru": "Недостаточно прав: ваша роль не может изменять эту запись ({type}).", "de": "Keine Berechtigung: Ihre Rolle darf diesen Eintrag nicht ändern ({type})."},
+  "common.denied.delete": {"ru": "Недостаточно прав: ваша роль не может удалять эту запись ({type}).", "de": "Keine Berechtigung: Ihre Rolle darf diesen Eintrag nicht löschen ({type})."},
+
+  "common.action.cancel": {"ru": "Отмена", "de": "Abbrechen"},
+  "common.action.close": {"ru": "Закрыть", "de": "Schließen"},
+  "common.session.expired": {"ru": "Сессия истекла. Нужно войти снова.", "de": "Die Sitzung ist abgelaufen. Bitte melden Sie sich erneut an."},
+  "common.database.unavailable":{"ru": "База расписания недоступна. Сообщите администратору.", "de": "Die Stundenplan-Datenbank ist nicht erreichbar. Bitte informieren Sie die Administration."}
+}

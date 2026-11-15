@@ -8,13 +8,13 @@
     var activeCell = null;
 
     var DAY_LABELS = {
-        Mo: "Понедельник",
-        Di: "Вторник",
-        Mi: "Среда",
-        Do: "Четверг",
-        Fr: "Пятница",
-        Sa: "Суббота",
-        So: "Воскресенье"
+        Mo: t("schedule.weekday.Mo"),
+        Di: t("schedule.weekday.Di"),
+        Mi: t("schedule.weekday.Mi"),
+        Do: t("schedule.weekday.Do"),
+        Fr: t("schedule.weekday.Fr"),
+        Sa: t("schedule.weekday.Sa"),
+        So: t("schedule.weekday.So")
     };
 
     function isEditModeActive() {
@@ -195,7 +195,7 @@
 
         return [
             dayLabel,
-            [building, room || "Кабинет не указан"].filter(Boolean).join(" · "),
+            [building, room || t("schedule.hint.no_room")].filter(Boolean).join(" · "),
             getCellTime(rowIndex)
         ].join("\n");
     }

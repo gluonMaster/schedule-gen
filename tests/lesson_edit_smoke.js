@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installI18n } = require('./i18n_shim');
 const { createDom } = require('./dom_shim');
 
 const started = performance.now();
@@ -49,6 +50,7 @@ const context = vm.createContext({
     },
 });
 context.window = context;
+installI18n(context); // the Russian texts of the pages (gear_xls/i18n)
 context.BuildingService = { findScheduleContainerForBuilding: b => document.querySelector(`.schedule-container[data-building="${b}"]`) };
 const load = file => vm.runInContext(fs.readFileSync(path.join(root, 'gear_xls', file), 'utf8'), context, { filename: file });
 ['js_modules/column_helpers.js', 'js_modules/column_delete.js', 'js_modules/trial_ui.js', 'static/auth_ui.js'].forEach(load);

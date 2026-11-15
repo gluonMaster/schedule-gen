@@ -6,6 +6,7 @@
   }
   window.__roomsScheduleFocusLoaded = true;
 
+  var t = window.SchedGenI18n.t;
   var DAY_FALLBACK = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
   var HIGHLIGHT_CLASS = "rooms-schedule-focus-cell";
   var HEADER_CLASS = "rooms-schedule-focus-header";
@@ -116,7 +117,7 @@
         }
 
         if (Date.now() - startedAt > READY_TIMEOUT_MS) {
-          reject(new Error("Интерфейс расписания не успел загрузиться."));
+          reject(new Error(t("rooms.focus.not_ready")));
           return;
         }
         window.setTimeout(tick, 100);
@@ -527,31 +528,23 @@
     ensureOnlyTargetDayVisible(target.day);
     colIndex = window.addColumnIfMissing(target.day, target.room, target.building);
     if (colIndex < 0) {
-      throw new Error("Не удалось найти или добавить колонку аудитории.");
+      throw new Error(t("rooms.focus.no_column"));
     }
     if (typeof window.updateActivityPositions === "function") {
       window.updateActivityPositions();
     }
     container = findContainer(target.building);
     if (!container) {
-      throw new Error("Не найдено здание " + target.building + " в расписании.");
+      throw new Error(t("rooms.focus.no_building", { building: target.building }));
     }
     if (!highlightTarget(container, target, colIndex)) {
-      throw new Error("Колонка найдена, но нужная ячейка времени не найдена.");
+      throw new Error(t("rooms.focus.no_cell"));
     }
     activateFocus(target, container, colIndex);
     showNotice(
-      "Свободное место: " +
-        target.building +
-        ", " +
-        target.room +
-        ", " +
-        target.day +
-        " " +
-        target.start +
-        " - " +
-        target.end +
-        ".",
+      t("rooms.focus.free_place", {
+        building: target.building, room: target.room, day: target.day, start: target.start, end: target.end,
+      }),
       ""
     );
     // «Забронировать» for users with booking rights (static/rooms_booking.js).
@@ -567,7 +560,7 @@
       return;
     }
     if (!isValidTarget(target)) {
-      showNotice("Некорректные параметры перехода из поиска аудиторий.", "error");
+      showNotice(t("rooms.focus.bad_target"), "error");
       return;
     }
 
@@ -576,7 +569,7 @@
         prepareSchedulePlace(target);
       })
       .catch(function(error) {
-        showNotice(error.message || "Не удалось подготовить место в расписании.", "error");
+        showNotice(error.message || t("rooms.focus.failed"), "error");
       });
   }
 

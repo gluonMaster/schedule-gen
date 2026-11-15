@@ -52,8 +52,8 @@ function showMenuConfirmModal(message, onConfirm) {
     overlay.innerHTML = [
         '<div class="menu-modal">',
         '  <p>' + message + '</p>',
-        '  <button class="menu-modal-btn-yes">Да, создать</button>',
-        '  <button class="menu-modal-btn-cancel">Отмена</button>',
+        '  <button class="menu-modal-btn-yes">' + tHtml('schedule.new.confirm_yes') + '</button>',
+        '  <button class="menu-modal-btn-cancel">' + tHtml('common.action.cancel') + '</button>',
         '</div>'
     ].join('');
 
@@ -106,13 +106,11 @@ function hideMenuConfirmModal() {
 function handleNewSchedule() {
     closeMenu();
     if (!canManageScheduleStructure()) {
-        alert('Создание нового расписания доступно только администратору.');
+        alert(t('schedule.new.admin_only'));
         return;
     }
     showMenuConfirmModal(
-        'Создать новое расписание? Все групповые занятия будут удалены, колонки аудиторий станут ' +
-        'стандартными. Индивидуальные, Nachhilfe, пробные занятия и аренда сохранятся. ' +
-        'Прежнее состояние сохранится в страховочной копии.',
+        tHtml('schedule.new.confirm'),
         function() {
             _doCreateNewSchedule();
         }
@@ -125,7 +123,7 @@ function openAddColumnDialog(prefillBuilding, prefillDay) {
     if (_addColumnDialogOpen) return;
     closeMenu();
     if (!canAddColumn()) {
-        alert('Добавление колонок недоступно для вашей роли.');
+        alert(t('schedule.column.denied'));
         return;
     }
     _addColumnDialogOpen = true;
@@ -223,27 +221,27 @@ function _buildAddColumnDialogHTML(prefillBuilding, prefillDay) {
 
     return [
         '<div class="menu-modal">',
-        '  <p style="font-weight:600;margin-top:0;">Добавить колонку</p>',
+        '  <p style="font-weight:600;margin-top:0;">' + tHtml('schedule.column.add') + '</p>',
         '  <div style="text-align:left;margin-bottom:12px;">',
-        '    <label style="display:block;font-size:13px;margin-bottom:4px;">Здание</label>',
+        '    <label style="display:block;font-size:13px;margin-bottom:4px;">' + tHtml('schedule.column.building') + '</label>',
         '    <select id="addColBuilding"' + buildingDisabled + ' style="width:100%;padding:6px;font-size:13px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;">',
         buildingOptions,
         '    </select>',
         '  </div>',
         '  <div style="text-align:left;margin-bottom:12px;">',
-        '    <label style="display:block;font-size:13px;margin-bottom:4px;">День</label>',
+        '    <label style="display:block;font-size:13px;margin-bottom:4px;">' + tHtml('schedule.column.day') + '</label>',
         '    <select id="addColDay"' + dayDisabled + ' style="width:100%;padding:6px;font-size:13px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;">',
         dayOptions,
         '    </select>',
         '  </div>',
         '  <div style="text-align:left;margin-bottom:16px;">',
-        '    <label style="display:block;font-size:13px;margin-bottom:4px;">Кабинет</label>',
-        '    <input id="addColRoom" type="text" placeholder="Введите название кабинета"',
+        '    <label style="display:block;font-size:13px;margin-bottom:4px;">' + tHtml('schedule.column.room') + '</label>',
+        '    <input id="addColRoom" type="text" placeholder="' + tHtml('schedule.column.room_placeholder') + '"',
         '           style="width:100%;padding:6px;font-size:13px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;">',
         '  </div>',
         '  <div style="text-align:right;">',
-        '    <button id="addColSubmit" class="menu-modal-btn-yes" style="margin-right:8px;">Вставить</button>',
-        '    <button id="addColCancel" class="menu-modal-btn-cancel">Отмена</button>',
+        '    <button id="addColSubmit" class="menu-modal-btn-yes" style="margin-right:8px;">' + tHtml('schedule.column.insert') + '</button>',
+        '    <button id="addColCancel" class="menu-modal-btn-cancel">' + tHtml('common.action.cancel') + '</button>',
         '  </div>',
         '</div>'
     ].join('\n');
@@ -282,14 +280,14 @@ function _handleAddColumnSubmit(overlay, buildingSelect, daySelect, roomInput) {
 
     // Validate: non-empty.
     if (!room) {
-        alert('Пожалуйста, введите название кабинета');
+        alert(t('dialogs.room.required'));
         roomInput.focus();
         return;
     }
 
     // Validate: no dangerous characters.
     if (/[<>"'&]/.test(room)) {
-        alert('Название кабинета содержит недопустимые символы: < > & " \'');
+        alert(t('dialogs.room.invalid_chars'));
         roomInput.focus();
         return;
     }
@@ -328,10 +326,10 @@ function _menuNotice(message, kind) {
     }
 }
 
-// A refusal of the server as an Error with its Russian text; a network error has none.
+// A refusal of the server as an Error with its text; a network error has none.
 function _serverFailure(response, fallback) {
     if (response.status === 401) {
-        return Promise.resolve(Object.assign(new Error('Сессия истекла. Нужно войти снова.'), { fromServer: true }));
+        return Promise.resolve(Object.assign(new Error(t('common.session.expired')), { fromServer: true }));
     }
     return response.json().catch(function() { return {}; }).then(function(data) {
         return Object.assign(new Error(data.error || fallback), { fromServer: true });
@@ -349,13 +347,12 @@ function _doCreateNewSchedule() {
         body: JSON.stringify({ confirm: true })
     }).then(function(response) {
         if (!response.ok) {
-            return _serverFailure(response, 'Новое расписание не создано.').then(function(error) { throw error; });
+            return _serverFailure(response, t('schedule.new.failed')).then(function(error) { throw error; });
         }
         return response.json();
     }).then(function(answer) {
         var safetyId = (answer.safety_backup && answer.safety_backup.id) || '';
-        var message = 'Создано новое расписание: удалено групповых занятий — ' + answer.removed_group_lessons +
-            '. Прежнее состояние сохранено в страховочной копии ' + safetyId + '.';
+        var message = t('schedule.new.done', { count: answer.removed_group_lessons, backup: safetyId });
         var store = window.SchedGenStore;
         if (!store) {
             window.location.reload();
@@ -365,7 +362,7 @@ function _doCreateNewSchedule() {
             _menuNotice(message, 'success');
         });
     }).catch(function(error) {
-        _menuNotice(error.fromServer ? error.message : 'Нет связи с сервером: новое расписание не создано.', 'error');
+        _menuNotice(error.fromServer ? error.message : t('schedule.new.network'), 'error');
     });
 }
 
@@ -381,7 +378,7 @@ function exportScheduleToExcel() {
         headers: { Accept: 'application/json' }
     }).then(function(response) {
         if (!response.ok) {
-            return _serverFailure(response, 'Экспорт в Excel не выполнен.').then(function(error) { throw error; });
+            return _serverFailure(response, t('schedule.export.failed')).then(function(error) { throw error; });
         }
         var disposition = response.headers.get('Content-Disposition') || '';
         var match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
@@ -394,10 +391,10 @@ function exportScheduleToExcel() {
             link.click();
             document.body.removeChild(link);
             window.URL.revokeObjectURL(link.href);
-            _menuNotice('Расписание выгружено из базы в Excel: ' + name, 'success');
+            _menuNotice(t('schedule.export.done', { file: name }), 'success');
         });
     }).catch(function(error) {
-        _menuNotice(error.fromServer ? error.message : 'Нет связи с сервером: экспорт в Excel не выполнен.', 'error');
+        _menuNotice(error.fromServer ? error.message : t('schedule.export.network'), 'error');
     }).then(function() {
         if (button) button.disabled = false;
     });
@@ -446,23 +443,23 @@ function initMenu() {
         }
 
         var filterHeader = document.createElement('div');
-        filterHeader.textContent = 'Тип занятий';
+        filterHeader.textContent = t('schedule.filter.title');
         filterHeader.style.cssText = 'padding: 6px 16px 2px; font-size: 11px; color: #888; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em;';
         dropdown.appendChild(filterHeader);
 
         var filterItems = [
-            { label: 'Все занятия', value: 'all' },
-            { label: 'Только групповые', value: 'group' },
-            { label: 'Только индивидуальные', value: 'individual' },
-            { label: 'Только наххильфе', value: 'nachhilfe' },
-            { label: 'Пробные занятия', value: 'trial' },
-            { label: 'Проекты', value: 'project' },
-            { label: 'Негрупповые', value: 'non-group' }
+            { label: t('schedule.filter.all'), value: 'all' },
+            { label: t('schedule.filter.group'), value: 'group' },
+            { label: t('schedule.filter.individual'), value: 'individual' },
+            { label: t('schedule.filter.nachhilfe'), value: 'nachhilfe' },
+            { label: t('schedule.filter.trial'), value: 'trial' },
+            { label: t('schedule.filter.project'), value: 'project' },
+            { label: t('schedule.filter.non_group'), value: 'non-group' }
         ];
         // A user with bookings of some projects only also gets their own filter.
         var menuAccess = window.SchedGenAuthUI ? window.SchedGenAuthUI.access() : null;
         if (menuAccess && Array.isArray(menuAccess.projects) && menuAccess.projects.length) {
-            filterItems.splice(filterItems.length - 1, 0, { label: 'Мои проекты', value: 'my-projects' });
+            filterItems.splice(filterItems.length - 1, 0, { label: t('schedule.filter.my_projects'), value: 'my-projects' });
         }
 
         filterItems.forEach(function(item) {

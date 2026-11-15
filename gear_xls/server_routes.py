@@ -48,7 +48,7 @@ from gear_xls.runtime_paths import (
 )
 
 from gear_xls import (
-    access, api_routes, backup_routes, editor_page, presence, rooms_report, rooms_routes, schedule_admin_routes,
+    access, api_routes, backup_routes, editor_page, i18n, presence, rooms_report, rooms_routes, schedule_admin_routes,
 )
 from gear_xls.auth import authenticate, current_user, get_or_create_secret_key, login_required
 
@@ -131,8 +131,9 @@ def set_no_store_for_api(response):
         response.headers["Cache-Control"] = "no-store"
     return response
 
+# Before the login no language is known: every text in Russian and German (gear_xls.i18n.both).
 LOGIN_PAGE_TEMPLATE = """<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
-<title>Вход - SchedGen</title>
+<title>{{ texts.heading }} - SchedGen</title>
 <style>
 body{font-family:sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5}
 .login-box{background:#fff;padding:2rem;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.15);width:320px}
@@ -141,14 +142,16 @@ button{width:100%;padding:.6rem;background:#1a73e8;color:#fff;border:none;border
 .error{color:red;margin-bottom:1rem}
 </style></head><body>
 <div class="login-box">
-<h2>SchedGen - Вход</h2>
+<h2>SchedGen - {{ texts.heading }}</h2>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post">
-<label>Логин<input name="login" type="text" autocomplete="username" required></label>
-<label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
-<button type="submit">Войти</button>
+<label>{{ texts.user }}<input name="login" type="text" autocomplete="username" required></label>
+<label>{{ texts.password_label }}<input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">{{ texts.submit }}</button>
 </form>
 </div></body></html>"""
+LOGIN_TEXTS = {"heading": "common.login.heading", "user": "common.login.user",
+               "password_label": "common.login.password", "submit": "common.login.submit"}
 ROOMS_PAGE_TEMPLATE = rooms_routes.ROOMS_PAGE_TEMPLATE
 
 rooms_routes.configure(login_required, current_user, rooms_report, ROOMS_PAGE_TEMPLATE)
@@ -181,15 +184,30 @@ def login():
             session["display_name"] = user.get("display_name")
             session["role"] = user.get("role")
             session["projects"] = access.session_projects(user)
+            session["lang"] = i18n.normalize(user.get("lang"))
             return redirect(url_for("schedule"))
-        error_msg = "Неверный логин или пароль"
-    return render_template_string(LOGIN_PAGE_TEMPLATE, error=error_msg)
+        error_msg = i18n.both("common.login.error")
+    texts = {name: i18n.both(key) for name, key in LOGIN_TEXTS.items()}
+    return render_template_string(LOGIN_PAGE_TEMPLATE, error=error_msg, texts=texts)
 
 
 @app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.route("/api/ui-language", methods=["POST"])
+@login_required
+def ui_language():
+    """The language of the interface until the logout; the next login takes the account's again."""
+    data = request.get_json(silent=True)
+    lang = data.get("lang") if isinstance(data, dict) else None
+    if lang not in i18n.LANGS:
+        return jsonify({"ok": False, "code": "VALIDATION_ERROR",
+                        "error": i18n.t("api.language.invalid", i18n.session_lang())}), 400
+    session["lang"] = lang
+    return jsonify({"ok": True, "lang": lang})
 
 
 @app.route("/schedule")

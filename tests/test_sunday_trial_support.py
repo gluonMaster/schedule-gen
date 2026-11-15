@@ -72,7 +72,7 @@ def test_rooms_page_hides_availability_table_by_default():
     template = rooms_routes.ROOMS_PAGE_TEMPLATE
 
     assert 'id="btn-toggle-rooms-table"' in template
-    assert "Показать таблицу занятости аудиторий" in template
+    assert "{{ t:rooms.table.show }}" in template  # the text of the page language (gear_xls/i18n/rooms.json)
     assert 'id="rooms-navigation-status" hidden' in template
     assert '<div id="rooms-table-wrap" hidden>' in template
 

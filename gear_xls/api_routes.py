@@ -16,8 +16,8 @@ from datetime import timedelta
 from flask import Blueprint, jsonify, make_response, request
 
 from gear_xls import access as access_rules
-from gear_xls import backup_manager, lesson_rules, presence, projects, schedule_conflicts, schedule_view
-from gear_xls.api_messages import COLUMN_REFUSALS, REFUSALS, validation_message
+from gear_xls import backup_manager, i18n, lesson_rules, presence, projects, schedule_conflicts, schedule_view
+from gear_xls.api_messages import COLUMN_REFUSALS, refusal, validation_message
 from gear_xls.auth import current_user, login_required
 from gear_xls.lesson_type_utils import infer_regular_type_from_subject
 from gear_xls.runtime_paths import get_database_path
@@ -56,18 +56,24 @@ def _error(code, message, status, **extra):
     return jsonify({"ok": False, "code": code, "error": message, **extra}), status
 
 
+def _text(key, **params):
+    """A text of the answers in the language of the session (gear_xls/i18n/api.json)."""
+    return i18n.t(key, i18n.session_lang(), **params)
+
+
 def _bad_request(message):
     return _error("VALIDATION_ERROR", message, 400)
 
 
 def _forbidden():
-    return _error("FORBIDDEN", REFUSALS["FORBIDDEN"], 403)
+    return _error("FORBIDDEN", refusal("FORBIDDEN", i18n.session_lang()), 403)
 
 
 def _refused(result, viewer, messages=None):
     """Error response of a refused repository write: current state and its last author if known."""
     if result.error == repository.VALIDATION:
-        return _error("VALIDATION_ERROR", validation_message(result.message), 400, detail=result.message)
+        return _error("VALIDATION_ERROR", validation_message(result.message, i18n.session_lang()), 400,
+                      detail=result.message)
     extra = {}
     if result.current is not None:
         extra["current"] = viewer.view_current(result.current)
@@ -75,7 +81,7 @@ def _refused(result, viewer, messages=None):
         extra["conflicts"] = result.details
     if result.changed_by:
         extra.update(changed_by=result.changed_by, changed_at=result.changed_at)
-    message = (messages or {}).get(result.error) or REFUSALS[result.error]
+    message = refusal(result.error, i18n.session_lang(), messages)
     return _error(result.error, message, _STATUS[result.error], **extra)
 
 
@@ -109,10 +115,10 @@ def _write_request(*required):
     data = _body()
     epoch = _int(data.get("epoch")) if data is not None else None
     if data is None or epoch is None:
-        return None, None, None, _bad_request("Клиент не передал epoch. Обновите страницу.")
+        return None, None, None, _bad_request(_text("api.request.epoch_missing"))
     for name in required:
         if name not in data:
-            return None, None, None, _bad_request(f"Не передано поле {name}.")
+            return None, None, None, _bad_request(_text("api.request.field_missing", name=name))
     return viewer, data, epoch, None
 
 
@@ -153,8 +159,7 @@ def _unknown_project(key):
     """The refusal of a booking for a project missing in projects.json, or None."""
     if not isinstance(key, str) or not key.strip() or key.strip() in projects.project_keys():
         return None
-    return _error("UNKNOWN_PROJECT", f"Проект «{key.strip()}» не найден в списке проектов. "
-                                     "Обновите страницу или обратитесь к администратору.", 400)
+    return _error("UNKNOWN_PROJECT", _text("api.request.unknown_project", project=key.strip()), 400)
 
 
 def _cleanup_trials_if_due(conn):
@@ -198,7 +203,7 @@ def get_schedule():
 def get_changes():
     since, epoch = _query_int("since"), _query_int("epoch")
     if since is None or epoch is None or since < 0:
-        return _bad_request("Нужны параметры since и epoch.")
+        return _bad_request(_text("api.request.feed_params"))
     user = current_user()
     presence.touch(user["login"], user["display_name"], user["role"], request.args.get("editing") == "1")
     with _db() as conn:
@@ -245,7 +250,7 @@ def create_lesson():
         return error
     lesson = data["lesson"]
     if not isinstance(lesson, dict):
-        return _bad_request("Поле lesson должно быть объектом.")
+        return _bad_request(_text("api.request.not_object", name="lesson"))
     if lesson.get("lesson_type") == "project":
         refusal = _unknown_project(lesson.get("project"))
         if refusal:
@@ -265,7 +270,7 @@ def update_lesson(lesson_id):
         return error
     changes = data["changes"]
     if not isinstance(changes, dict):
-        return _bad_request("Поле changes должно быть объектом.")
+        return _bad_request(_text("api.request.not_object", name="changes"))
     refusal = _unknown_project(changes.get("project"))  # a booking moves only to a known project
     if refusal:
         return refusal
@@ -306,7 +311,7 @@ def convert_trial(lesson_id):
         current = repository.get_lesson(conn, lesson_id)
         # Another version is answered by update_lesson (VERSION_CONFLICT / NOT_FOUND).
         if current is not None and current["version"] == expected_version and current["lesson_type"] != "trial":
-            return _error("NOT_TRIAL", "Перевести в обычное занятие можно только пробное.", 400)
+            return _error("NOT_TRIAL", _text("api.request.not_trial"), 400)
         target = infer_regular_type_from_subject(current["subject"] if current else "")
         result = repository.update_lesson(
             conn, lesson_id, {"lesson_type": target}, expected_version=expected_version,
@@ -340,7 +345,7 @@ def delete_column():
     if error:
         return error
     if not isinstance(data["expected_lessons"], list):
-        return _bad_request("Поле expected_lessons должно быть списком {id, version}.")
+        return _bad_request(_text("api.request.expected_lessons"))
     with _db() as conn:
         result = repository.delete_column(
             conn, *_column_place(data), expected_lessons=data["expected_lessons"],
@@ -390,10 +395,10 @@ def add_spiski_item_options():
 @bp.app_errorhandler(StorageError)
 def database_missing(exc):
     logger.error("Schedule database unavailable: %s", exc)
-    return _error("DATABASE_UNAVAILABLE", "База расписания недоступна. Сообщите администратору.", 503)
+    return _error("DATABASE_UNAVAILABLE", _text("common.database.unavailable"), 503)
 
 
 @bp.app_errorhandler(sqlite3.OperationalError)
 def database_busy(exc):
     logger.exception("Schedule database operation failed")
-    return _error("DATABASE_BUSY", "База расписания занята или недоступна. Повторите действие через несколько секунд.", 503)
+    return _error("DATABASE_BUSY", _text("api.database.busy"), 503)

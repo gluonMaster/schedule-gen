@@ -11,20 +11,20 @@
   // newer version takes an explicit second save. The author of a save that created an
   // overlap gets an unobtrusive warning; the highlight of all users comes with the feed.
 
-  var KIND_LABELS = { room: "аудитория", teacher: "преподаватель", group: "группа" };
+  var t = window.SchedGenI18n.t;
+  var KIND_LABELS = { room: t("edit.kind.room"), teacher: t("edit.kind.teacher"), group: t("edit.kind.group") };
   var FIELD_LABELS = {
-    lesson_type: "Тип", building: "Здание", day: "День", room: "Кабинет", time: "Время",
-    subject: "Предмет", teacher: "Преподаватель", students: "Группа/ученики",
-    trial_dates: "Даты пробного занятия", rental_dates: "Даты аренды или брони", comment: "Комментарий",
+    lesson_type: t("edit.field.lesson_type"), building: t("edit.field.building"), day: t("edit.field.day"),
+    room: t("edit.field.room"), time: t("edit.field.time"), subject: t("edit.field.subject"),
+    teacher: t("edit.field.teacher"), students: t("edit.field.students"), trial_dates: t("edit.field.trial_dates"),
+    rental_dates: t("edit.field.rental_dates"), comment: t("edit.field.comment"),
   };
   var NOT_SAVED = {
-    move: "Перемещение не сохранено.",
-    resize: "Новая длительность не сохранена.",
-    delete: "Занятие не удалено.",
+    move: t("edit.not_saved.move"),
+    resize: t("edit.not_saved.resize"),
+    delete: t("edit.not_saved.delete"),
   };
-  var RELOAD_WARNING =
-    "Расписание было заменено целиком (восстановление или загрузка). " +
-    "Открытая форма будет закрыта, введённые в ней данные не сохранены.";
+  var RELOAD_WARNING = t("edit.reload_warning");
 
   var editSession = null;
 
@@ -44,10 +44,6 @@
     return window.SchedGenProjectUI;
   }
 
-  function noun(lesson) {
-    return lesson && lesson.lesson_type === "project" ? "Бронь" : "Занятие";
-  }
-
   function notice(message, kind, duration) {
     if (store()) store().showNotice(message, kind, duration);
   }
@@ -57,10 +53,10 @@
   function authorName(login) {
     var match;
 
-    if (!login) return "другой пользователь";
-    if (authUi() && login === authUi().currentUser()) return "вы";
-    if (login === "system") return "автоочистка прошедших пробных занятий и разовых броней";
-    if (login === "migration") return "перенос записей в брони проектов";
+    if (!login) return t("edit.author.other");
+    if (authUi() && login === authUi().currentUser()) return t("edit.author.you");
+    if (login === "system") return t("edit.author.system");
+    if (login === "migration") return t("edit.author.migration");
     match = store().getPresence().filter(function (entry) {
       return entry.login === login;
     })[0];
@@ -88,24 +84,26 @@
   }
 
   function describeLesson(lesson) {
-    return "«" + (lesson.subject || "") + "»" + (lesson.teacher ? ", " + lesson.teacher : "") + " (" + timeText(lesson) + ")";
+    var params = { subject: lesson.subject || "", teacher: lesson.teacher, time: timeText(lesson) };
+
+    return t(lesson.teacher ? "edit.lesson.describe_teacher" : "edit.lesson.describe", params);
   }
 
   function refusalText(result, notSaved) {
     var data = result.data || {};
 
-    if (result.networkError) return "Нет связи с сервером. " + notSaved;
+    if (result.networkError) return t("edit.refusal.network", { not_saved: notSaved });
     if (result.code === "VERSION_CONFLICT") {
-      return "Занятие уже изменено: " + byWhom(data) + ". " + notSaved + " Показано актуальное состояние.";
+      return t("edit.refusal.changed", { who: byWhom(data), not_saved: notSaved });
     }
     if (result.code === "NOT_FOUND") {
-      return data.changed_by ? "Занятие удалено: " + byWhom(data) + "." : "Занятие уже удалено.";
+      return data.changed_by ? t("edit.refusal.deleted_by", { who: byWhom(data) }) : t("edit.refusal.deleted");
     }
     if (result.code === "ROOM_OCCUPIED" && projectUi()) {
       // The gesture is rolled back to the stored record (the store draws data.current).
       return projectUi().occupiedNotice(data, data.current, notSaved);
     }
-    return (data.error || "Ошибка сервера.") + " " + notSaved;
+    return (data.error || t("edit.refusal.server_error")) + " " + notSaved;
   }
 
   // Overlaps the save created: what overlaps, where and when.
@@ -125,7 +123,7 @@
       if (conflict.kind === "group" && lesson.students) what += " " + lesson.students;
       return "• " + what + ": " + conflict.day + " " + conflict.start + "–" + conflict.end + (other ? " — " + describeLesson(other) : "");
     });
-    notice("Сохранено, но есть пересечение:\n" + lines.join("\n"), "warning", 12000);
+    notice(t("edit.conflict.saved", { lines: lines.join("\n") }), "warning", 12000);
     return true;
   }
 
@@ -137,7 +135,7 @@
       return;
     }
     if (result.code === "EPOCH_CHANGED") return; // the store reloads the schedule with its own notice
-    notice(refusalText(result, NOT_SAVED[action] || "Изменение не сохранено."), "warning", 10000);
+    notice(refusalText(result, NOT_SAVED[action] || t("edit.not_saved.change")), "warning", 10000);
   }
 
   // --- Edit mode and the line "Сейчас в редакторе" -------------------------------------
@@ -155,16 +153,16 @@
       .map(function (entry) {
         return entry.display_name || entry.login;
       });
-    if (auth.isEditMode()) editing.unshift("вы");
+    if (auth.isEditMode()) editing.unshift(t("edit.author.you"));
     if (auth.isEditableRole()) {
       buttons.push({
-        label: auth.isEditMode() ? "Завершить редактирование" : "Начать редактирование",
+        label: auth.isEditMode() ? t("edit.mode.stop") : t("edit.mode.start"),
         onClick: toggleEditMode,
       });
     }
     auth.setNavEditorState({
       mode: auth.isEditMode() ? "self" : "view",
-      message: "Сейчас в редакторе: " + (editing.length ? editing.join(", ") : "никого"),
+      message: t("edit.presence.line", { names: editing.length ? editing.join(", ") : t("edit.presence.nobody") }),
       buttons: buttons,
     });
   }
@@ -180,11 +178,11 @@
       return;
     }
     if (!publication.published_at) {
-      auth.setNavPublication("Публикаций из базы ещё не было", true);
+      auth.setNavPublication(t("edit.publication.none"), true);
       return;
     }
-    text = "Опубликовано: " + formatWhen(publication.published_at) + ", " + (publication.published_by || "—");
-    text += publication.changes_after ? " · после неё есть изменения" : " · изменений после неё нет";
+    text = t(publication.changes_after ? "edit.publication.changed" : "edit.publication.unchanged",
+      { when: formatWhen(publication.published_at), who: publication.published_by || "—" });
     auth.setNavPublication(text, publication.changes_after);
   }
 
@@ -252,7 +250,7 @@
   function fieldText(name, lesson) {
     if (name === "time") return timeText(lesson);
     if (name === "trial_dates" || name === "rental_dates") {
-      return (lesson[name] || []).length ? lesson[name].join(", ") : "еженедельно";
+      return (lesson[name] || []).length ? lesson[name].join(", ") : t("edit.weekly");
     }
     return lesson[name] || "—";
   }
@@ -273,10 +271,9 @@
     var lines = serverChanges(session.original, data.current);
 
     return (
-      "Пока форма была открыта, занятие изменено: " + byWhom(data) + "." +
-      (lines.length ? "\nНа сервере теперь:\n" + lines.join("\n") : "") +
-      "\nВаш ввод остаётся в форме. «Сохранить поверх» запишет изменённые вами поля в новую версию; " +
-      "«Отмена» закроет форму без сохранения."
+      t("edit.dialog.changed", { who: byWhom(data) }) +
+      (lines.length ? "\n" + t("edit.dialog.server_now", { lines: lines.join("\n") }) : "") +
+      "\n" + t("edit.dialog.overwrite_hint")
     );
   }
 
@@ -294,14 +291,14 @@
     }
     if (result.code === "EPOCH_CHANGED") return; // the reload closes the dialog after a warning
     if (result.networkError) {
-      formMessage(form, "Нет связи с сервером. Изменения не сохранены, ваш ввод остаётся в форме.", "error");
+      formMessage(form, t("edit.dialog.network"), "error");
       return;
     }
     if (result.code === "VERSION_CONFLICT" && data.current) {
       // The next save is the explicit decision to write over the newer version.
       session.version = data.current.version;
       formMessage(form, conflictText(session, data), "warning");
-      setBusy(form, false, "Сохранить поверх");
+      setBusy(form, false, t("edit.dialog.overwrite"));
       return;
     }
     if (result.code === "ROOM_OCCUPIED" && projectUi()) {
@@ -311,15 +308,15 @@
     if (result.code === "NOT_FOUND") {
       formMessage(
         form,
-        (data.changed_by ? "Занятие удалено: " + byWhom(data) + "." : "Занятие уже удалено.") +
-          "\nСохранить изменения нельзя. Ваш ввод остаётся в форме, пока вы её не закроете.",
+        (data.changed_by ? t("edit.refusal.deleted_by", { who: byWhom(data) }) : t("edit.refusal.deleted")) +
+          "\n" + t("edit.dialog.deleted_tail"),
         "error"
       );
       setBusy(form, true);
       if (convert) convert.disabled = true;
       return;
     }
-    formMessage(form, data.error || "Изменения не сохранены.", "error");
+    formMessage(form, data.error || t("edit.dialog.not_saved"), "error");
   }
 
   // --- Create dialog -------------------------------------------------------------------
@@ -337,7 +334,7 @@
     }
     lesson = helpers().buildCreatePayload(form);
     if (!lesson) {
-      formMessage(form, "Пожалуйста, проверьте данные занятия.", "error");
+      formMessage(form, t("edit.dialog.check_data"), "error");
       return;
     }
     if (!authUi().canMutate(lesson)) {
@@ -354,7 +351,7 @@
         if (result.ok) {
           close();
           if (!warnConflicts(data.lesson, data.conflicts_for_lesson)) {
-            notice(lesson.lesson_type === "project" ? "Бронь создана." : "Занятие создано.", "success", 3000);
+            notice(lesson.lesson_type === "project" ? t("edit.created_booking") : t("edit.created"), "success", 3000);
           }
           return;
         }
@@ -366,9 +363,8 @@
         formMessage(
           form,
           result.networkError
-            ? "Нет связи с сервером, ответ не получен. Повторно запрос не отправлен: через несколько секунд " +
-                "проверьте, появилось ли занятие в расписании, и только если его нет, нажмите «Создать» ещё раз."
-            : data.error || "Занятие не создано.",
+            ? t("edit.create.network")
+            : data.error || t("edit.create.failed"),
           "error"
         );
       });
@@ -415,7 +411,7 @@
     }
     values = helpers().buildEditPayload(form, session.original);
     if (!values) {
-      formMessage(form, "Пожалуйста, проверьте данные занятия.", "error");
+      formMessage(form, t("edit.dialog.check_data"), "error");
       return;
     }
     changes = changedFields(values, session.original);
@@ -427,7 +423,7 @@
     store()
       .patchLesson(session.id, changes, session.version)
       .then(function (result) {
-        settleDialog(session, result, close, "Изменения сохранены.");
+        settleDialog(session, result, close, t("edit.saved"));
       });
   }
 
@@ -435,7 +431,7 @@
     return store()
       .convertLesson(session.id, session.version)
       .then(function (result) {
-        settleDialog(session, result, close, "Занятие стало регулярным.");
+        settleDialog(session, result, close, t("edit.converted"));
         return result;
       });
   }
@@ -458,8 +454,10 @@
     if (!lesson || !authUi().isEditMode() || !authUi().canMutate(lesson)) return;
     if (
       !window.confirm(
-        "Вы действительно хотите удалить " + noun(lesson).toLowerCase() + "?\n\nЗдание: " + lesson.building + "\nДень: " + lesson.day +
-          "\nПредмет: " + lesson.subject + "\nПреподаватель: " + (lesson.teacher || "—") + "\nВремя: " + timeText(lesson)
+        t(lesson.lesson_type === "project" ? "edit.delete.confirm_booking" : "edit.delete.confirm", {
+          building: lesson.building, day: lesson.day, subject: lesson.subject, teacher: lesson.teacher || "—",
+          time: timeText(lesson),
+        })
       )
     ) {
       return;
@@ -468,8 +466,8 @@
       .deleteLesson(lesson.id, lesson.version)
       .then(function (result) {
         if (result.ok) {
-          notice((lesson.lesson_type === "project" ? "Бронь удалена: " : "Занятие удалено: ") + lesson.subject +
-            " (" + timeText(lesson) + ")", "success", 3000);
+          notice(t(lesson.lesson_type === "project" ? "edit.deleted_booking" : "edit.deleted",
+            { subject: lesson.subject, time: timeText(lesson) }), "success", 3000);
         } else {
           reportWrite(result, "delete");
         }
@@ -486,14 +484,14 @@
 
         if (result.ok) {
           notice(
-            result.data.added ? "Добавлена колонка " + day + " " + column.room : "Колонка " + day + " " + column.room + " уже существует",
+            t(result.data.added ? "edit.column.added" : "edit.column.exists", { day: day, room: column.room }),
             "success",
             3000
           );
           return true;
         }
         if (result.code !== "EPOCH_CHANGED") {
-          window.alert(result.networkError ? "Нет связи с сервером. Колонка не добавлена." : result.data.error || "Колонка не добавлена.");
+          window.alert(result.networkError ? t("edit.column.add_network") : result.data.error || t("edit.column.add_failed"));
         }
         return false;
       });
@@ -520,10 +518,7 @@
     });
 
     if (foreign.length) {
-      window.alert(
-        "Нельзя удалить кабинет " + room + ": в нём есть занятия, которые ваша роль не может удалять (" +
-          foreign.map(describeLesson).join("; ") + "). Обратитесь к администратору."
-      );
+      window.alert(t("edit.column.foreign", { room: room, lessons: foreign.map(describeLesson).join("; ") }));
       return Promise.resolve(false);
     }
     return store()
@@ -531,11 +526,11 @@
       .then(function (result) {
         if (result.ok || (result.code === "NOT_FOUND" && !lessons.length)) {
           removePageColumn(building, day, room);
-          notice("Колонка " + day + " " + room + " удалена", "success", 3000);
+          notice(t("edit.column.deleted", { day: day, room: room }), "success", 3000);
           return true;
         }
         if (result.code !== "EPOCH_CHANGED") {
-          window.alert(result.networkError ? "Нет связи с сервером. Колонка не удалена." : result.data.error || "Колонка не удалена.");
+          window.alert(result.networkError ? t("edit.column.delete_network") : result.data.error || t("edit.column.delete_failed"));
         }
         return false;
       });
@@ -558,7 +553,7 @@
     notice(
       columns
         .map(function (column) {
-          return "Колонка " + column.building + " " + column.day + " " + column.room + " удалена: " + byWhom(column) + ".";
+          return t("edit.column.removed_by", { building: column.building, day: column.day, room: column.room, who: byWhom(column) });
         })
         .join("\n"),
       "info",

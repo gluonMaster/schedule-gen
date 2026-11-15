@@ -4,6 +4,8 @@ gear_xls/config/
 *.json
 !config.example.json
 !examples/*.example.json
+# The dictionary of the editor interface (ru / de) is code.
+!gear_xls/i18n/*.json
 !requirements*.txt
 !Readme.txt
 !readme.txt

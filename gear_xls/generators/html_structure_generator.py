@@ -7,6 +7,7 @@
 """
 
 import logging
+from gear_xls import i18n
 from gear_xls.html_styles import get_css_styles
 from gear_xls.html_javascript import get_javascript
 from gear_xls.day_constants import WEB_EDITOR_DAYS
@@ -42,7 +43,7 @@ class HTMLStructureGenerator:
         self.border_width = border_width
         logger.debug(f"Инициализирован HTMLStructureGenerator: interval={time_interval}, border={border_width}")
     
-    def generate_document_head(self, grid_start=9*60, spiski_data=None, grid_end=20*60):
+    def generate_document_head(self, grid_start=9*60, spiski_data=None, grid_end=20*60, lang=i18n.DEFAULT_LANG):
         """
         Генерирует head секцию HTML документа.
 
@@ -61,11 +62,11 @@ class HTMLStructureGenerator:
 
         head_parts = [
             "<!DOCTYPE html>",
-            "<html lang='ru'>",
+            f"<html lang='{i18n.normalize(lang)}'>",
             "<head>",
             '  <meta charset="UTF-8">',
             '  <meta name="viewport" content="width=device-width, initial-scale=1.0">',
-            "  <title>Расписание занятий</title>"
+            f"  <title>{i18n.t('schedule.page.title', lang)}</title>"
         ]
 
         # Встроенные стили
@@ -81,7 +82,7 @@ class HTMLStructureGenerator:
         logger.debug("Сгенерирована head секция HTML документа")
         return head_parts
     
-    def generate_control_panel(self):
+    def generate_control_panel(self, lang=i18n.DEFAULT_LANG):
         """
         Генерирует панель управления: меню («Создать новое расписание», «Добавить колонку»,
         фильтр типов занятий), кнопки дней и «Экспорт в Excel». Видимость по ролям и режиму
@@ -94,10 +95,10 @@ class HTMLStructureGenerator:
 
         panel_parts = [
             '<div class="sticky-buttons">',
-            '<button id="menuButton" onclick="toggleMenu()">&#9776; Меню</button>',
+            f'<button id="menuButton" onclick="toggleMenu()">&#9776; {i18n.t("schedule.menu.button", lang)}</button>',
             '<div id="menuDropdown">',
-            '  <div class="menu-item" id="menuItemNewSchedule" onclick="handleNewSchedule()">Создать новое расписание</div>',
-            '  <div class="menu-item" id="menuItemAddColumn" onclick="openAddColumnDialog()">Добавить колонку</div>',
+            f'  <div class="menu-item" id="menuItemNewSchedule" onclick="handleNewSchedule()">{i18n.t("schedule.menu.new_schedule", lang)}</div>',
+            f'  <div class="menu-item" id="menuItemAddColumn" onclick="openAddColumnDialog()">{i18n.t("schedule.column.add", lang)}</div>',
             '</div>',
         ]
 
@@ -105,22 +106,22 @@ class HTMLStructureGenerator:
         for day in days_order:
             panel_parts.append(f'<button class="toggle-day-button" data-day="{day}" onclick="toggleDay(this, \'{day}\')">+/- {day}</button>')
 
-        panel_parts.append('<button id="exportToExcel" onclick="exportScheduleToExcel()">Экспорт в Excel</button>')
+        panel_parts.append(f'<button id="exportToExcel" onclick="exportScheduleToExcel()">{i18n.t("schedule.menu.export_excel", lang)}</button>')
         panel_parts.append('</div>')
         
         logger.debug("Сгенерирована панель управления с кнопками")
         return panel_parts
     
-    def generate_page_header(self):
+    def generate_page_header(self, lang=i18n.DEFAULT_LANG):
         """
         Генерирует заголовок страницы.
         
         Returns:
             list: Список строк HTML для заголовка
         """
-        return ["<h1>Расписание занятий</h1>"]
+        return [f"<h1>{i18n.t('schedule.page.title', lang)}</h1>"]
     
-    def generate_building_header(self, building_name):
+    def generate_building_header(self, building_name, lang=i18n.DEFAULT_LANG):
         """
         Генерирует заголовок для конкретного здания.
         
@@ -130,7 +131,7 @@ class HTMLStructureGenerator:
         Returns:
             list: Список строк HTML для заголовка здания
         """
-        return [f"<h2>Здание: {building_name}</h2>"]
+        return [f"<h2>{i18n.t('schedule.grid.building', lang, building=building_name)}</h2>"]
     
     def generate_container_start(self, building_name, container_width):
         """

@@ -83,7 +83,7 @@ def test_page_connects_only_current_scripts_with_content_versions(page_api):
     _, html = page(api, "editor_one", "editor")
     client = api.client("editor_one", "editor")
     sources = re.findall(r'<script src="([^"]+)"></script>', html)
-    assert [source.split("?")[0].lstrip("/") for source in sources] == list(editor_page.PAGE_SCRIPTS)
+    assert [source.split("?")[0].lstrip("/") for source in sources] == list(editor_page.HEAD_SCRIPTS + editor_page.PAGE_SCRIPTS)
     # Project bookings: look, card and dialog parts, before the renderer that uses them.
     scripts = list(editor_page.PAGE_SCRIPTS)
     assert scripts.index("static/project_ui.js") < scripts.index("static/lesson_render.js")

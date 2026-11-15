@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  var t = window.SchedGenI18n.t;
+
   // Client store of the editor page: the lessons by id, the room columns, the data version
   // and the epoch of the database. The page embeds the snapshot of /api/schedule; changes
   // of all users then arrive from /api/changes and are applied one by one.
@@ -96,7 +98,7 @@
 
   function sessionExpired() {
     stop();
-    showNotice("Сессия истекла. Нужно войти снова.", "warning");
+    showNotice(t("common.session.expired"), "warning");
     setTimeout(function () {
       window.location.href = "/login";
     }, RELOAD_DELAY_MS);
@@ -263,7 +265,7 @@
     return requestJson("/api/schedule").then(function (result) {
       if (!result) return null;
       if (result.status !== 200 || !result.data.ok) {
-        throw new Error(result.data.error || "Не удалось загрузить расписание.");
+        throw new Error(result.data.error || t("schedule.store.load_failed"));
       }
       return result.data;
     });
@@ -275,11 +277,11 @@
     return loadSnapshot().then(function (snapshot) {
       if (!snapshot) return;
       if (lessonsOutsidePage(snapshot.lessons || []).length) {
-        reloadPage("Расписание изменилось целиком. Страница перезагружается.");
+        reloadPage(t("schedule.store.replaced_reload"));
         return;
       }
       applySnapshot(snapshot);
-      showNotice("Расписание изменилось целиком и загружено заново.", "warning");
+      showNotice(t("schedule.store.replaced_loaded"), "warning");
     });
   }
 
@@ -294,7 +296,7 @@
       return reloadData();
     }
     if (lessonsOutsidePage(feed.lessons || []).length) {
-      reloadPage("Новое занятие выходит за пределы сетки страницы. Страница перезагружается.");
+      reloadPage(t("schedule.store.new_outside_grid"));
       return null;
     }
     if (feed.columns) {
@@ -437,7 +439,7 @@
 
     putLesson(lesson);
     if (!renderer().find(lesson.id)) {
-      reloadPage("Занятие выходит за пределы сетки страницы. Страница перезагружается.");
+      reloadPage(t("schedule.store.outside_grid"));
       return result;
     }
     refreshLayout();
@@ -515,7 +517,7 @@
 
         if (!result.ok) return settleRefused(null, result);
         if (renderer().ensureColumn(column.building, column.day, column.room) < 0) {
-          reloadPage("Колонку нельзя показать на этой странице. Страница перезагружается.");
+          reloadPage(t("schedule.store.column_reload"));
           return result;
         }
         refreshLayout();
@@ -612,7 +614,7 @@
       start(embedded);
     } else {
       loadSnapshot().then(start).catch(function (error) {
-        showNotice(error.message || "Не удалось загрузить расписание.", "warning");
+        showNotice(error.message || t("schedule.store.load_failed"), "warning");
       });
     }
     document.addEventListener("visibilitychange", function () {

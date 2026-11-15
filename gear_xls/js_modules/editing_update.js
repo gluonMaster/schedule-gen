@@ -174,15 +174,15 @@ function openEditDialog(block, origLeft, origTop, building) {
     // Подписи полей по типу: аренда и бронь проекта называют их по-своему
     var fieldLabels = window.SchedGenProjectUI
         ? window.SchedGenProjectUI.fieldLabels(originalLessonType)
-        : ['Предмет:', 'Преподаватель:', 'Группа/Ученики:'];
+        : [t('dialogs.field.subject'), t('dialogs.field.teacher'), t('dialogs.field.students')];
 
     // Создаем HTML диалогового окна
     var dialogHTML = `
         <div class="edit-dialog" onclick="event.stopPropagation();">
-            <h3>${originalLessonType === 'project' ? 'Редактирование брони' : 'Редактирование занятия'}</h3>
+            <h3>${originalLessonType === 'project' ? tHtml('dialogs.edit.title_booking') : tHtml('dialogs.edit.title')}</h3>
             <form id="edit-form">
                 <label>
-                    Здание:
+                    ${tHtml('dialogs.field.building')}
                     <select id="edit-building">
                         ${buildingOptions}
                     </select>
@@ -200,17 +200,17 @@ function openEditDialog(block, origLeft, origTop, building) {
                     <input type="text" id="edit-students" value="${escapeEditField(students)}">
                 </label>
                 <label>
-                    Кабинет:
+                    ${tHtml('dialogs.field.room')}
                     <input type="text" id="edit-room" value="${escapeEditField(room)}">
                 </label>
                 <label>
-                    Время (HH:MM-HH:MM):
+                    ${tHtml('dialogs.edit.time')}
                     <input type="text" id="edit-time" value="${escapeEditField(timeRange)}" pattern="[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}"
-                        placeholder="09:00-10:30" title="Формат: ЧЧ:ММ-ЧЧ:ММ">
+                        placeholder="09:00-10:30" title="${tHtml('dialogs.time.format_title')}">
                 </label>
                 <div class="button-row">
-                    <button type="button" id="cancel-edit">Отмена</button>
-                    <button type="submit">Сохранить</button>
+                    <button type="button" id="cancel-edit">${tHtml('common.action.cancel')}</button>
+                    <button type="submit">${tHtml('dialogs.edit.submit')}</button>
                 </div>
             </form>
         </div>
@@ -360,12 +360,12 @@ function openEditDialog(block, origLeft, origTop, building) {
 
             var newTime = findInDialog('#edit-time').value;
             if (!/^([0-9]{2}):([0-9]{2})-([0-9]{2}):([0-9]{2})$/.test(newTime)) {
-                alert('Пожалуйста, введите время в формате ЧЧ:ММ-ЧЧ:ММ');
+                alert(t('dialogs.time.format'));
                 return;
             }
             if (!editSession) {
                 // Записи нет в данных страницы: её удалили, пока открывался диалог.
-                alert('Занятие не найдено в данных страницы. Закройте форму и обновите страницу.');
+                alert(t('dialogs.edit.not_found'));
                 return;
             }
             editSession.submit(closeDialog);

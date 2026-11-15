@@ -1,16 +1,18 @@
+import html
 import json
+import re
 
 from flask import Blueprint, jsonify, make_response
 
-from gear_xls import access
+from gear_xls import access, i18n
 from gear_xls.asset_versions import asset_url
 
 
 ROOMS_PAGE_TEMPLATE = """<!DOCTYPE html>
-<html lang="ru">
+<html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
-<title>Аудитории - SchedGen</title>
+<title>{{ t:rooms.page.title }} - SchedGen</title>
 <link rel="stylesheet" href="{{ nav_css }}">
 <style>
 body { font-family: sans-serif; margin: 0; padding-top: calc(var(--schedgen-nav-height) + 4px); background: #fafafa; }
@@ -80,25 +82,26 @@ td.slot-free { background: #fff; }
   window.USER_ROLE = {{ user_role }};
   window.DISPLAY_NAME = {{ display_name }};
 {{ page_globals }}</script>
+<script src="{{ i18n_js }}"></script>
 <div id="rooms-controls">
-  <label>Режим:
+  <label>{{ t:rooms.controls.mode }}
     <select id="search-mode">
-      <option value="room">По конкретной аудитории</option>
-      <option value="available">Свободные аудитории</option>
+      <option value="room">{{ t:rooms.controls.mode_room }}</option>
+      <option value="available">{{ t:rooms.controls.mode_available }}</option>
     </select>
   </label>
-  <label>Здание:
+  <label>{{ t:rooms.controls.building }}
     <select id="filter-building">
-      <option value="">Все</option>
+      <option value="">{{ t:rooms.filter.all }}</option>
     </select>
   </label>
-  <label id="filter-room-wrap">Аудитория:
+  <label id="filter-room-wrap">{{ t:rooms.controls.room }}
     <select id="filter-room">
-      <option value="">Все</option>
+      <option value="">{{ t:rooms.filter.all }}</option>
     </select>
   </label>
-  <span id="day-filter-group" class="rooms-day-filter">Дни:
-    <span class="day-toggle"><input type="checkbox" id="d-all" checked><label for="d-all">Все</label></span>
+  <span id="day-filter-group" class="rooms-day-filter">{{ t:rooms.controls.days }}
+    <span class="day-toggle"><input type="checkbox" id="d-all" checked><label for="d-all">{{ t:rooms.controls.all_days }}</label></span>
     <span class="day-toggle"><input type="checkbox" id="d-Mo"><label for="d-Mo">Mo</label></span>
     <span class="day-toggle"><input type="checkbox" id="d-Di"><label for="d-Di">Di</label></span>
     <span class="day-toggle"><input type="checkbox" id="d-Mi"><label for="d-Mi">Mi</label></span>
@@ -107,22 +110,22 @@ td.slot-free { background: #fff; }
     <span class="day-toggle"><input type="checkbox" id="d-Sa"><label for="d-Sa">Sa</label></span>
     <span class="day-toggle"><input type="checkbox" id="d-So"><label for="d-So">So</label></span>
   </span>
-  <label id="search-box-wrap">Поиск кабинета:
+  <label id="search-box-wrap">{{ t:rooms.controls.search }}
     <input type="text" id="search-box" placeholder="0.06 Kolibri ..." autocomplete="off" list="room-suggestions">
     <datalist id="room-suggestions"></datalist>
   </label>
-  <label>Длительность, мин:
+  <label>{{ t:rooms.controls.duration }}
     <input type="number" id="duration-minutes" min="1" step="5" placeholder="90" autocomplete="off">
   </label>
-  <label id="time-from-wrap" hidden>С:
+  <label id="time-from-wrap" hidden>{{ t:rooms.controls.from }}
     <input type="time" id="time-from" step="900" autocomplete="off">
   </label>
-  <label id="time-to-wrap" hidden>По:
+  <label id="time-to-wrap" hidden>{{ t:rooms.controls.to }}
     <input type="time" id="time-to" step="900" autocomplete="off">
   </label>
-  <button id="btn-search">Найти</button>
-  <button id="btn-refresh" title="Обновить данные">&#8635;</button>
-  <button id="btn-toggle-rooms-table" type="button" aria-expanded="false">Показать таблицу занятости аудиторий</button>
+  <button id="btn-search">{{ t:rooms.search.find }}</button>
+  <button id="btn-refresh" title="{{ t:rooms.controls.refresh }}">&#8635;</button>
+  <button id="btn-toggle-rooms-table" type="button" aria-expanded="false">{{ t:rooms.table.show }}</button>
 </div>
 <div id="rooms-navigation-status" hidden></div>
 <div id="rooms-table-wrap" hidden>
@@ -137,6 +140,9 @@ td.slot-free { background: #fff; }
 <script src="{{ rooms_report_js }}"></script>
 </body>
 </html>"""
+
+# {{ t:<key> }} of the template: the text of the page language, escaped.
+_TEXT_SLOT = re.compile(r"\{\{ t:([\w.]+) \}\}")
 
 bp = Blueprint("rooms_routes", __name__)
 _current_user = None
@@ -165,17 +171,21 @@ def configure(login_required, current_user, rooms_report, page_template=None):
     @_login_required
     def rooms():
         user = _current_user()
-        html = (
-            _page_template.replace("{{ current_user }}", json.dumps(user["login"]))
+        lang = i18n.normalize(user.get("lang"))
+        page = (
+            _TEXT_SLOT.sub(lambda match: html.escape(i18n.t(match.group(1), lang)), _page_template)
+            .replace("{{ lang }}", lang)
+            .replace("{{ current_user }}", json.dumps(user["login"]))
             .replace("{{ user_role }}", json.dumps(user["role"]))
             .replace("{{ display_name }}", json.dumps(user["display_name"]))
-            .replace("{{ page_globals }}", access.page_globals(user))
+            .replace("{{ page_globals }}", access.page_globals(user) + i18n.page_globals(lang))
+            .replace("{{ i18n_js }}", asset_url("static/i18n.js"))
             .replace("{{ nav_css }}", asset_url("static/nav.css"))
             .replace("{{ auth_ui_js }}", asset_url("static/auth_ui.js"))
             .replace("{{ rooms_booking_js }}", asset_url("static/rooms_booking.js"))
             .replace("{{ rooms_report_js }}", asset_url("static/rooms_report.js"))
         )
-        response = make_response(html)
+        response = make_response(page)
         response.headers["Cache-Control"] = "no-store"
         return response
 

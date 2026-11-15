@@ -19,7 +19,7 @@ function addDeleteBlockButton() {
         deleteButton.id = 'delete-block-button';
         deleteButton.innerHTML = '🗑️';
         deleteButton.className = 'delete-block-button';
-        deleteButton.title = 'Режим удаления блоков';
+        deleteButton.title = t('schedule.delete_mode.button');
         
         // Находим блок с липкими кнопками
         var stickyButtons = document.querySelector('.sticky-buttons');
@@ -84,7 +84,7 @@ function addDeleteBlockButton() {
         // Создаем индикатор режима удаления
         deleteIndicator = document.createElement('div');
         deleteIndicator.className = 'delete-mode-indicator';
-        deleteIndicator.textContent = 'РЕЖИМ УДАЛЕНИЯ АКТИВЕН';
+        deleteIndicator.textContent = t('schedule.delete_mode.active');
         document.body.appendChild(deleteIndicator);
     }
     

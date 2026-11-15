@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  var t = window.SchedGenI18n.t;
+
   // Hidden from a user without rights to change anything (window.SCHEDGEN_ACCESS.can_edit).
   var VIEW_ONLY_SELECTORS = [
     "#menuButton",
@@ -27,14 +29,17 @@
   var ADMIN_EDIT_SELECTORS = ["#menuItemNewSchedule"];
 
   var TYPE_LABELS = {
-    group: "групповое занятие",
-    individual: "индивидуальное занятие",
+    group: t("common.type.group"),
+    individual: t("common.type.individual"),
     nachhilfe: "Nachhilfe",
-    trial: "пробное занятие",
-    rental: "аренда (Vermietung)",
-    project: "бронь проекта",
+    trial: t("common.type.trial"),
+    rental: t("common.type.rental"),
+    project: t("common.type.project"),
   };
   var NEUTRAL_PROJECT_COLOR = "#78909c";
+  var LANGS = ["ru", "de"];
+  // Open forms with input (lesson dialogs, a new column): switching the language reloads the page.
+  var INPUT_DIALOGS = "#edit-form, #create-form, #addColumnOverlay";
 
   var isEditMode = false;
 
@@ -134,35 +139,35 @@
   function typeLabel(subject) {
     var layer = layerOf(subject);
 
-    if (layer.lesson_type === "project") return "бронь проекта «" + project(layer.project).name + "»";
+    if (layer.lesson_type === "project") return t("common.type.project_named", { project: project(layer.project).name });
     return TYPE_LABELS[layer.lesson_type] || layer.lesson_type;
   }
 
   // Why the user may not change it; action: "create", "edit" or "delete".
   function deniedMessage(subject, action) {
-    var verb = action === "delete" ? "удалять" : action === "create" ? "создавать" : "изменять";
+    var key = action === "delete" ? "common.denied.delete" : action === "create" ? "common.denied.create" : "common.denied.edit";
 
-    return "Недостаточно прав: ваша роль не может " + verb + " эту запись (" + typeLabel(subject) + ").";
+    return t(key, { type: typeLabel(subject) });
   }
 
   function roleLabel() {
     var rights = access();
     var labels = {
-      admin: "администратор",
-      editor: "редактор",
-      organizer: "организатор",
-      manager: "руководство",
-      viewer: "наблюдатель",
+      admin: t("common.role.admin"),
+      editor: t("common.role.editor"),
+      organizer: t("common.role.organizer"),
+      manager: t("common.role.manager"),
+      viewer: t("common.role.viewer"),
     };
 
     if (rights.role === "project_lead") {
-      return "проект: " + (Array.isArray(rights.projects) && rights.projects.length
+      return t("common.role.project_lead", { projects: Array.isArray(rights.projects) && rights.projects.length
         ? rights.projects.map(function (key) {
             return project(key).name;
           }).join(", ")
-        : "—");
+        : "—" });
     }
-    return labels[rights.role] || rights.role || "пользователь";
+    return labels[rights.role] || rights.role || t("common.role.user");
   }
 
   function stopEvent(event) {
@@ -237,14 +242,14 @@
     editorTools.appendChild(publicationLine);
     editorTools.appendChild(searchSlot);
     nav.appendChild(createElement("span", "nav-brand", "Kolibri SchedGen"));
-    nav.appendChild(createLink("/schedule", "Расписание"));
-    nav.appendChild(createLink("/rooms", "Аудитории"));
+    nav.appendChild(createLink("/schedule", t("common.nav.schedule")));
+    nav.appendChild(createLink("/rooms", t("common.nav.rooms")));
     nav.appendChild(editorTools);
     nav.appendChild(
       createElement(
         "span",
         "nav-user",
-        (window.DISPLAY_NAME || currentUser() || "Пользователь") +
+        (window.DISPLAY_NAME || currentUser() || t("common.nav.user")) +
           " (" +
           roleLabel() +
           ")"
@@ -256,13 +261,65 @@
     form.action = "/logout";
     form.style.display = "inline";
 
-    logoutButton = createElement("button", "nav-logout-btn", "Выйти");
+    nav.appendChild(createLanguageSwitch());
+
+    logoutButton = createElement("button", "nav-logout-btn", t("common.nav.logout"));
     logoutButton.type = "submit";
     form.appendChild(logoutButton);
     nav.appendChild(form);
 
     document.body.insertBefore(nav, document.body.firstChild);
     document.body.classList.add("schedgen-nav-active");
+  }
+
+  // RU / DE: the language of the session until the logout (POST /api/ui-language), then a reload.
+  function createLanguageSwitch() {
+    var current = window.SchedGenI18n.lang;
+    var box = createElement("span", "nav-lang");
+
+    box.id = "schedgen-nav-lang";
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", t("common.lang.switch"));
+    box.title = t("common.lang.switch");
+    LANGS.forEach(function (lang) {
+      var button = createElement("button", "nav-lang-btn" + (lang === current ? " active" : ""), lang.toUpperCase());
+
+      button.type = "button";
+      button.setAttribute("data-lang", lang);
+      button.setAttribute("aria-pressed", lang === current ? "true" : "false");
+      button.addEventListener("click", function () {
+        switchLanguage(lang);
+      });
+      box.appendChild(button);
+    });
+    return box;
+  }
+
+  function hasOpenInput() {
+    return !!(window.editDialogOpen || document.querySelector(INPUT_DIALOGS));
+  }
+
+  // Input is never lost silently: an open form asks first. The edit mode is off after the
+  // reload, as after any reload.
+  function switchLanguage(lang) {
+    if (lang === window.SchedGenI18n.lang) return Promise.resolve(false);
+    if (hasOpenInput() && !window.confirm(t("common.lang.confirm_discard"))) return Promise.resolve(false);
+    return fetch("/api/ui-language", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ lang: lang }),
+    })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        window.location.reload();
+        return true;
+      })
+      .catch(function (error) {
+        console.warn("Language switch failed:", error);
+        window.alert(t("common.lang.failed"));
+        return false;
+      });
   }
 
   function setNavEditorState(options) {
@@ -585,6 +642,7 @@
     setEditMode: setEditMode,
     setNavEditorState: setNavEditorState,
     setNavPublication: setNavPublication,
+    switchLanguage: switchLanguage,
     getSearchSlot: getSearchSlot,
     syncShellOffsets: syncShellOffsets,
   };

@@ -1,6 +1,18 @@
 (function () {
   "use strict";
 
+  var t = window.SchedGenI18n.t;
+  // Messages of the date checks of a rental and of a project booking.
+  var DATE_MESSAGES = {
+    rental: {
+      none: "dialogs.rental_dates.none", sunday: "dialogs.rental_dates.sunday",
+      invalid: "dialogs.rental_dates.invalid", weekday: "dialogs.rental_dates.weekday",
+    },
+    booking: {
+      none: "dialogs.booking_dates.none", sunday: "dialogs.booking_dates.sunday",
+      invalid: "dialogs.booking_dates.invalid", weekday: "dialogs.booking_dates.weekday",
+    },
+  };
   var _stylesInjected = false;
 
   function injectTrialStyles() {
@@ -146,7 +158,7 @@
 
     removeBtn.type = "button";
     removeBtn.className = "remove-date";
-    removeBtn.setAttribute("aria-label", "Удалить дату " + label);
+    removeBtn.setAttribute("aria-label", t("dialogs.dates.remove", { date: label }));
     removeBtn.textContent = "✕";
     removeBtn.addEventListener("click", function () {
       chip.remove();
@@ -166,12 +178,12 @@
     var addBtn = document.createElement("button");
 
     section.className = "trial-dates-section";
-    label.textContent = "Даты занятия:";
+    label.textContent = t("dialogs.dates.trial");
     chips.className = "trial-date-chips";
     addRow.className = "trial-date-add-row";
     dateInput.type = "date";
     addBtn.type = "button";
-    addBtn.textContent = "+ Добавить";
+    addBtn.textContent = t("dialogs.dates.add");
 
     function handleAdd() {
       if (!dateInput.value) return;
@@ -215,16 +227,16 @@
     var label = document.createElement("label");
     var frequency = document.createElement("select");
     var datesSection = buildTrialDatesSection(existingDates);
-    label.textContent = (labels && labels.frequency) || "Регулярность аренды:";
+    label.textContent = (labels && labels.frequency) || t("dialogs.rental.frequency");
     frequency.className = "rental-frequency";
-    [["weekly", "Еженедельно"], ["dates", "По датам"]].forEach(function (item) {
+    [["weekly", t("dialogs.frequency.weekly")], ["dates", t("dialogs.frequency.dates")]].forEach(function (item) {
       var option = document.createElement("option");
       option.value = item[0];
       option.textContent = item[1];
       frequency.appendChild(option);
     });
     frequency.value = Array.isArray(existingDates) && existingDates.length ? "dates" : "weekly";
-    datesSection.querySelector("label").textContent = (labels && labels.dates) || "Даты аренды:";
+    datesSection.querySelector("label").textContent = (labels && labels.dates) || t("dialogs.rental.dates");
     function syncFrequency() {
       datesSection.style.display = frequency.value === "dates" ? "" : "none";
     }
@@ -241,26 +253,26 @@
     return frequency && frequency.value === "dates" ? collectTrialDates(section) : [];
   }
 
-  // noun: the genitive in the messages, "аренды" or "брони".
-  function validateRentalDates(section, day, noun) {
+  // kind: "booking" for a project booking, else a rental (the texts of the messages).
+  function validateRentalDates(section, day, kind) {
     var frequency = section && section.querySelector(".rental-frequency");
     var dates = collectRentalDates(section);
     var weekdays = { Mo: 1, Di: 2, Mi: 3, Do: 4, Fr: 5, Sa: 6, So: 0 };
-    noun = noun || "аренды";
+    var messages = DATE_MESSAGES[kind === "booking" ? "booking" : "rental"];
     if (frequency && frequency.value === "dates" && !dates.length) {
-      return "Укажите хотя бы одну дату " + noun + ".";
+      return t(messages.none);
     }
     if (day === "So" && !dates.length) {
-      return "Для " + noun + " в воскресенье выберите «По датам» и укажите даты.";
+      return t(messages.sunday);
     }
     for (var i = 0; i < dates.length; i += 1) {
       var parsed = new Date(dates[i] + "T12:00:00Z");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dates[i]) || isNaN(parsed.getTime()) ||
           parsed.toISOString().slice(0, 10) !== dates[i]) {
-        return "Некорректная дата " + noun + ": " + dates[i];
+        return t(messages.invalid, { date: dates[i] });
       }
       if (parsed.getUTCDay() !== weekdays[day]) {
-        return "Дата " + noun + " " + dates[i] + " не соответствует дню " + day + ".";
+        return t(messages.weekday, { date: dates[i], day: day });
       }
     }
     return null;
@@ -268,7 +280,7 @@
 
   function resetConvertButton(button) {
     button.disabled = false;
-    button.textContent = "Сделать регулярным занятием";
+    button.textContent = t("dialogs.trial.convert");
   }
 
   // onConvert() saves the conversion (POST /api/lessons/<id>/convert through the store)
@@ -282,13 +294,13 @@
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "convert-to-regular-btn";
-    btn.textContent = "Сделать регулярным занятием";
+    btn.textContent = t("dialogs.trial.convert");
 
     btn.addEventListener("click", function () {
-      if (!window.confirm("Занятие станет постоянным. Trial-статус будет снят. Продолжить?")) return;
+      if (!window.confirm(t("dialogs.trial.convert_confirm"))) return;
 
       btn.disabled = true;
-      btn.textContent = "Сохранение...";
+      btn.textContent = t("dialogs.trial.saving");
       Promise.resolve(onConvert()).then(
         function (result) {
           if (!result || !result.ok) {

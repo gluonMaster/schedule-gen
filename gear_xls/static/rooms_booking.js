@@ -9,6 +9,7 @@
   //   place. A place taken meanwhile is refused by the server (ROOM_OCCUPIED, phase 02).
   // Rights and projects come from SchedGenAuthUI (window.SCHEDGEN_ACCESS / _PROJECTS).
 
+  var t = window.SchedGenI18n.t;
   var NEUTRAL_COLOR = "#78909c";
   // Share of white in the fill of a booking, as SchedGenProjectUI.fill on the editor page.
   var TINT = 0.82;
@@ -50,10 +51,10 @@
   // How often a rental or a booking takes place; "" for the other types.
   function scheduleLabel(slot) {
     if (slot.lesson_type === "rental") {
-      return dates(slot).length ? "Аренда только по датам: " + dates(slot).join(", ") : "Аренда еженедельно";
+      return dates(slot).length ? t("rooms.slot.rental_dates", { dates: dates(slot).join(", ") }) : t("rooms.slot.rental_weekly");
     }
     if (isBooking(slot)) {
-      return dates(slot).length ? "Бронь только по датам: " + dates(slot).join(", ") : "Бронь еженедельно";
+      return dates(slot).length ? t("rooms.slot.booking_dates", { dates: dates(slot).join(", ") }) : t("rooms.slot.booking_weekly");
     }
     return "";
   }
@@ -62,7 +63,7 @@
   function datedNote(slot) {
     if (!slot || !dates(slot).length) return "";
     if (slot.lesson_type === "rental") return scheduleLabel(slot);
-    if (isBooking(slot)) return "Бронь «" + projectName(slot) + "» только по датам: " + dates(slot).join(", ");
+    if (isBooking(slot)) return t("rooms.slot.booking_note", { project: projectName(slot), dates: dates(slot).join(", ") });
     return "";
   }
 
@@ -83,7 +84,7 @@
 
     if (isBooking(slot)) {
       return nonEmpty([
-        "Бронь проекта «" + projectName(slot) + "»",
+        t("rooms.slot.booking_title", { project: projectName(slot) }),
         subject !== projectName(slot) ? subject : "",
         slot.teacher,
         slot.students,
@@ -107,7 +108,7 @@
       };
     }
     if (slot.lesson_type === "rental") {
-      return { cls: "slot-busy-ind", text: dates(slot).length ? "Аренда 📅" : "Аренда", title: slotTitle(slot), style: "" };
+      return { cls: "slot-busy-ind", text: t("rooms.slot.rental") + (dates(slot).length ? " 📅" : ""), title: slotTitle(slot), style: "" };
     }
     return {
       cls: /^(individual|nachhilfe|trial)$/i.test(slot.lesson_type || "") ? "slot-busy-ind" : "slot-busy",
@@ -217,7 +218,7 @@
     button = document.createElement("button");
     button.type = "button";
     button.className = "rooms-schedule-book-button";
-    button.textContent = "Забронировать";
+    button.textContent = t("rooms.book.button");
     button.addEventListener("click", function () {
       book(target, colIndex);
     });

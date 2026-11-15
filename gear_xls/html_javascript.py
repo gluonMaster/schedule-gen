@@ -46,6 +46,11 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
         var gridEnd = {int(grid_end)};
         window.gridEnd = gridEnd;
 
+        // Texts of the page language (static/i18n.js, loaded in the head): t() plain text,
+        // tHtml() for innerHTML.
+        var t = window.SchedGenI18n.t;
+        var tHtml = window.SchedGenI18n.html;
+
         // Глобальные переменные для отслеживания состояния
         window.editDialogOpen = false;
         window.draggedBlock = null;
@@ -122,7 +127,7 @@ def get_javascript(cellHeight, dayCellWidth, headerHeight, days_order, time_inte
                 js_modules[module_name] = f.read()
         except FileNotFoundError:
             # Если файл не найден, добавляем заглушку с предупреждением
-            js_modules[module_name] = f"// ВНИМАНИЕ: Модуль {module_name}.js не найден по пути {module_path}"
+            js_modules[module_name] = f"// WARNING: module {module_name}.js not found at {module_path}"
             logger.warning("JS module not found: %s", module_path)
 
     # Формируем полный JavaScript-код

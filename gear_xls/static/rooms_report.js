@@ -1,3 +1,6 @@
+// Texts of the page language (static/i18n.js): t() plain text, tHtml() for innerHTML.
+var t = window.SchedGenI18n.t;
+var tHtml = window.SchedGenI18n.html;
 var _availData = null;
 var _selectedBuilding = "";
 var _selectedRoom = "";
@@ -36,7 +39,7 @@ function renderDatedRentalNotes() {
       });
     });
   });
-  return notes.length ? '<div class="report-summary">Занятость и свободные окна показаны без выбора календарной даты. Датированные ограничения:<ul><li>' + notes.join("</li><li>") + "</li></ul></div>" : "";
+  return notes.length ? '<div class="report-summary">' + tHtml("rooms.report.dated_intro") + '<ul><li>' + notes.join("</li><li>") + "</li></ul></div>" : "";
 }
 
 function parseTimeToMin(t) {
@@ -81,13 +84,13 @@ function formatDuration(minutes) {
   var parts = [];
 
   if (hours) {
-    parts.push(hours + " ч");
+    parts.push(t("rooms.duration.hours", { hours: hours }));
   }
   if (restMinutes) {
-    parts.push(restMinutes + " мин");
+    parts.push(t("rooms.duration.minutes", { minutes: restMinutes }));
   }
   if (!parts.length) {
-    return "0 мин";
+    return t("rooms.duration.minutes", { minutes: 0 });
   }
   return parts.join(" ");
 }
@@ -178,7 +181,7 @@ function initRoomsTableToggle() {
 
   tableWrap.hidden = true;
   button.setAttribute("aria-expanded", "false");
-  button.textContent = "Показать таблицу занятости аудиторий";
+  button.textContent = t("rooms.table.show");
 
   button.addEventListener("click", function() {
     var shouldShow = tableWrap.hidden;
@@ -186,8 +189,8 @@ function initRoomsTableToggle() {
     tableWrap.hidden = !shouldShow;
     button.setAttribute("aria-expanded", shouldShow ? "true" : "false");
     button.textContent = shouldShow
-      ? "Скрыть таблицу занятости аудиторий"
-      : "Показать таблицу занятости аудиторий";
+      ? t("rooms.table.hide")
+      : t("rooms.table.show");
   });
 }
 
@@ -519,7 +522,7 @@ function populateFilters(data) {
     _selectedRoom = "";
   }
 
-  setOptions(buildingSelect, buildings, "Все");
+  setOptions(buildingSelect, buildings, t("rooms.filter.all"));
   buildingSelect.value = _selectedBuilding;
 
   function refillRooms() {
@@ -529,7 +532,7 @@ function populateFilters(data) {
       _selectedRoom = "";
     }
 
-    setOptions(roomSelect, rooms, "Все");
+    setOptions(roomSelect, rooms, t("rooms.filter.all"));
     roomSelect.value = _selectedRoom;
   }
 
@@ -584,7 +587,7 @@ function syncSearchModeUI() {
     searchBox.placeholder = _searchMode === "room" ? "0.06 Kolibri ..." : "";
   }
   if (searchButton) {
-    searchButton.textContent = _searchMode === "available" ? "Найти аудитории" : "Найти";
+    searchButton.textContent = _searchMode === "available" ? t("rooms.search.find_rooms") : t("rooms.search.find");
   }
 }
 
@@ -596,7 +599,7 @@ function loadAvailability() {
         return null;
       }
       if (!r.ok) {
-        showError("Ошибка загрузки данных: " + r.status);
+        showError(t("rooms.load.error", { status: r.status }));
         return null;
       }
       return r.json();
@@ -611,7 +614,7 @@ function loadAvailability() {
       renderTable();
     })
     .catch(function(e) {
-      showError("Сетевая ошибка: " + e.message);
+      showError(t("rooms.load.network", { message: e.message }));
     });
 }
 
@@ -700,15 +703,15 @@ function renderTable() {
   buildSlotLookup(columns);
 
   if (!columns.length) {
-    thead.innerHTML = "<tr><th>Время</th></tr>";
-    tbody.innerHTML = '<tr><td>Нет данных для выбранных фильтров</td></tr>';
+    thead.innerHTML = "<tr><th>" + tHtml("rooms.table.time") + "</th></tr>";
+    tbody.innerHTML = "<tr><td>" + tHtml("rooms.table.no_data") + "</td></tr>";
     if (freeEl) freeEl.innerHTML = "";
     renderFreeWindows();
     return;
   }
 
   singleBuilding = !!_selectedBuilding || getBuildings(_availData).length === 1;
-  head = ["<tr><th>Время</th>"];
+  head = ["<tr><th>" + tHtml("rooms.table.time") + "</th>"];
 
   columns.forEach(function(column) {
     var label = column.day + " " + column.room;
@@ -797,7 +800,7 @@ function getRequestedTimeRange(gridStart, gridEnd) {
 
   if (dayEnd <= dayStart) {
     return {
-      error: "Некорректный диапазон времени: время начала должно быть раньше времени окончания.",
+      error: t("rooms.range.invalid"),
     };
   }
 
@@ -809,15 +812,15 @@ function getRequestedTimeRange(gridStart, gridEnd) {
 
 function formatRangeSummary(range) {
   if (_requestedTimeFromMinutes >= 0 && _requestedTimeToMinutes >= 0) {
-    return "время: " + formatMin(range.start) + " - " + formatMin(range.end);
+    return t("rooms.range.between", { start: formatMin(range.start), end: formatMin(range.end) });
   }
   if (_requestedTimeFromMinutes >= 0) {
-    return "время: с " + formatMin(range.start);
+    return t("rooms.range.from", { start: formatMin(range.start) });
   }
   if (_requestedTimeToMinutes >= 0) {
-    return "время: до " + formatMin(range.end);
+    return t("rooms.range.to", { end: formatMin(range.end) });
   }
-  return "время: весь рабочий день";
+  return t("rooms.range.all_day");
 }
 
 function extractRoomFloor(room) {
@@ -832,9 +835,9 @@ function extractRoomFloor(room) {
 
 function formatFloorLabel(floor) {
   if (floor === "__other__") {
-    return "Прочие";
+    return t("rooms.floor.other");
   }
-  return "Этаж " + floor;
+  return t("rooms.floor.number", { floor: floor });
 }
 
 function buildAvailableRoomWindowButton(windowEntry) {
@@ -882,7 +885,7 @@ function renderSingleRoomReport(target) {
   if (_searchQuery) {
     resolved = resolveSearchTargets(_availData, _searchQuery);
     if (!resolved.length) {
-      target.innerHTML = "<p>Аудитория не найдена: " + escapeHtml(_searchQuery) + "</p>";
+      target.innerHTML = "<p>" + tHtml("rooms.report.room_not_found", { query: escapeHtml(_searchQuery) }) + "</p>";
       return;
     }
   } else if (shouldUseRoomFilter()) {
@@ -897,9 +900,7 @@ function renderSingleRoomReport(target) {
 
   if (requestedDuration > 0) {
     parts.push(
-      "<p>Показаны только окна, где помещается событие длительностью не менее " +
-        escapeHtml(formatDuration(requestedDuration)) +
-        ".</p>"
+      "<p>" + tHtml("rooms.report.duration_only", { duration: escapeHtml(formatDuration(requestedDuration)) }) + "</p>"
     );
   }
 
@@ -928,13 +929,13 @@ function renderSingleRoomReport(target) {
         deriveFreeWindows(occupied, gridStart, gridEnd),
         requestedDuration
       );
-      var text = "нет свободного времени";
+      var text = t("rooms.report.no_free_time");
 
       if (occupied.length) {
         hasAnyOccupied = true;
       }
       if (!requestedDuration && !occupied.length) {
-        text = "весь день";
+        text = t("rooms.report.whole_day");
       } else if (free.length) {
         text = formatWindowList(free, requestedDuration > 0);
       }
@@ -952,28 +953,11 @@ function renderSingleRoomReport(target) {
     if (!requestedDuration && !hasAnyOccupied) {
       sectionsAdded += 1;
       if (activeDays.length === DAY_ORDER.length) {
-        fullyFreeText =
-          "Аудитория " +
-          item.room +
-          " (" +
-          item.building +
-          ") свободна во все рабочие дни.";
+        fullyFreeText = t("rooms.report.free_all_days", { room: item.room, building: item.building });
       } else if (activeDays.length > 1) {
-        fullyFreeText =
-          "Аудитория " +
-          item.room +
-          " (" +
-          item.building +
-          ") свободна во все выбранные дни.";
+        fullyFreeText = t("rooms.report.free_selected_days", { room: item.room, building: item.building });
       } else {
-        fullyFreeText =
-          "Аудитория " +
-          item.room +
-          " (" +
-          item.building +
-          ") свободна в течение всего дня (" +
-          activeDays[0] +
-          ").";
+        fullyFreeText = t("rooms.report.free_whole_day", { room: item.room, building: item.building, day: activeDays[0] });
       }
       parts.push("<p>" + escapeHtml(fullyFreeText) + "</p>");
       return;
@@ -985,11 +969,7 @@ function renderSingleRoomReport(target) {
 
     sectionsAdded += 1;
     parts.push(
-      "<h3>Аудитория " +
-        escapeHtml(item.room) +
-        " (" +
-        escapeHtml(item.building) +
-        ") - свободное время:</h3>"
+      "<h3>" + tHtml("rooms.report.room_free", { room: escapeHtml(item.room), building: escapeHtml(item.building) }) + "</h3>"
     );
     parts.push("<ul>");
     parts.push(lines.join(""));
@@ -999,9 +979,7 @@ function renderSingleRoomReport(target) {
   if (!sectionsAdded) {
     if (requestedDuration > 0) {
       target.innerHTML =
-        "<p>Не найдено свободных окон длительностью не менее " +
-        escapeHtml(formatDuration(requestedDuration)) +
-        " для выбранной аудитории.</p>";
+        "<p>" + tHtml("rooms.report.no_windows", { duration: escapeHtml(formatDuration(requestedDuration)) }) + "</p>";
       return;
     }
     target.innerHTML = "";
@@ -1030,27 +1008,27 @@ function renderAvailableRoomsReport(target) {
   }
 
   if (!requestedDuration) {
-    target.innerHTML = "<p>Укажите минимальную длительность для поиска свободных аудиторий.</p>";
+    target.innerHTML = "<p>" + tHtml("rooms.report.need_duration") + "</p>";
     return;
   }
 
   targets = getTargetsFromFilters(_availData);
   if (!targets.length) {
-    target.innerHTML = "<p>Не найдено доступных аудиторий.</p>";
+    target.innerHTML = "<p>" + tHtml("rooms.report.no_rooms") + "</p>";
     return;
   }
 
   if (_selectedBuilding) {
-    summaryParts.push("здание: " + _selectedBuilding);
+    summaryParts.push(t("rooms.summary.building", { building: _selectedBuilding }));
   } else {
-    summaryParts.push("здания: все");
+    summaryParts.push(t("rooms.summary.all_buildings"));
   }
-  summaryParts.push("дни: " + activeDays.join(", "));
-  summaryParts.push("длительность: от " + formatDuration(requestedDuration));
+  summaryParts.push(t("rooms.summary.days", { days: activeDays.join(", ") }));
+  summaryParts.push(t("rooms.summary.duration", { duration: formatDuration(requestedDuration) }));
   summaryParts.push(formatRangeSummary(range));
 
   parts.push(
-    '<div class="report-summary"><strong>Поиск свободных аудиторий.</strong> ' +
+    '<div class="report-summary"><strong>' + tHtml("rooms.report.search_title") + "</strong> " +
       escapeHtml(summaryParts.join("; ")) +
       ".</div>"
   );
@@ -1126,7 +1104,7 @@ function renderAvailableRoomsReport(target) {
   if (!resultsFound) {
     target.innerHTML =
       parts.join("") +
-      "<p>Не найдено доступных аудиторий для выбранных параметров.</p>";
+      "<p>" + tHtml("rooms.report.no_rooms_params") + "</p>";
     return;
   }
 

@@ -106,25 +106,25 @@ function initQuickAddByClick(addBlockButton) {
     // Добавляем индикатор активного здания
     var buildingIndicator = document.createElement('div');
     buildingIndicator.className = 'building-indicator building-Villa';
-    buildingIndicator.innerHTML = 'Активное здание: <strong>Villa</strong>';
+    buildingIndicator.innerHTML = tHtml('schedule.quick_add.building', { building: '<strong>Villa</strong>' });
     document.body.appendChild(buildingIndicator);
     
     // Добавляем кнопку переключения зданий
     var switchBuildingButton = document.createElement('button');
-    switchBuildingButton.innerHTML = '🏢 Сменить здание';
+    switchBuildingButton.innerHTML = '🏢 ' + tHtml('schedule.quick_add.switch_building');
     switchBuildingButton.className = 'toggle-building-button';
     document.body.appendChild(switchBuildingButton);
     
     // Добавляем кнопку быстрого добавления в новый кабинет
     var addNewRoomButton = document.createElement('button');
-    addNewRoomButton.innerHTML = '+ Кабинет';
+    addNewRoomButton.innerHTML = '+ ' + tHtml('schedule.quick_add.room');
     addNewRoomButton.className = 'add-new-room-button';
     document.body.appendChild(addNewRoomButton);
     
     // Обработчик переключения зданий
     switchBuildingButton.addEventListener('click', function() {
         activeBuilding = activeBuilding === 'Villa' ? 'Kolibri' : 'Villa';
-        buildingIndicator.innerHTML = `Активное здание: <strong>${activeBuilding}</strong>`;
+        buildingIndicator.innerHTML = tHtml('schedule.quick_add.building', { building: `<strong>${activeBuilding}</strong>` });
         buildingIndicator.className = `building-indicator building-${activeBuilding}`;
     });
     
@@ -189,7 +189,7 @@ function initQuickAddByClick(addBlockButton) {
         // Если кликнуто по ячейке не в активном здании, меняем активное здание
         if (clickedBuilding !== activeBuilding) {
             activeBuilding = clickedBuilding;
-            buildingIndicator.innerHTML = `Активное здание: <strong>${activeBuilding}</strong>`;
+            buildingIndicator.innerHTML = tHtml('schedule.quick_add.building', { building: `<strong>${activeBuilding}</strong>` });
             buildingIndicator.className = `building-indicator building-${activeBuilding}`;
         }
         

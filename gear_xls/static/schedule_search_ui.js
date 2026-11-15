@@ -1,6 +1,7 @@
 (function () {
   "use strict";
 
+  var t = window.SchedGenI18n.t;
   var state = {
     query: "",
     isOpen: false,
@@ -259,8 +260,8 @@
 
     openButton.type = "button";
     openButton.className = "schedule-search-open";
-    openButton.textContent = "Поиск";
-    openButton.setAttribute("aria-label", "Открыть поиск по расписанию");
+    openButton.textContent = t("schedule.search.button");
+    openButton.setAttribute("aria-label", t("schedule.search.open"));
     openButton.addEventListener("click", function () {
       openSearch();
     });
@@ -269,10 +270,10 @@
 
     input.type = "search";
     input.className = "schedule-search-input";
-    input.placeholder = "Учитель, предмет, кабинет, время...";
+    input.placeholder = t("schedule.search.placeholder");
     input.autocomplete = "off";
     input.spellcheck = false;
-    input.setAttribute("aria-label", "Поиск по расписанию");
+    input.setAttribute("aria-label", t("schedule.search.label"));
     input.addEventListener("input", function (event) {
       setNotice("");
       state.query = event.target.value || "";
@@ -297,7 +298,7 @@
 
     clearButton.type = "button";
     clearButton.className = "schedule-search-clear";
-    clearButton.textContent = "Очистить";
+    clearButton.textContent = t("schedule.search.clear");
     clearButton.addEventListener("click", function () {
       setNotice("");
       clearSearch();
@@ -307,7 +308,7 @@
     closeButton.type = "button";
     closeButton.className = "schedule-search-close";
     closeButton.textContent = "×";
-    closeButton.setAttribute("aria-label", "Закрыть поиск");
+    closeButton.setAttribute("aria-label", t("schedule.search.close"));
     closeButton.addEventListener("click", function () {
       closeSearch();
     });
@@ -365,7 +366,7 @@
 
   function openSearch() {
     if (isEditModeActive()) {
-      setNotice("Поиск недоступен во время редактирования.");
+      setNotice(t("schedule.search.edit_mode"));
       syncUiState();
       return false;
     }
@@ -398,7 +399,7 @@
       if (state.isOpen || hasSearchTokens()) {
         deactivateSearch({ closePanel: true, flushLayout: true });
       }
-      setNotice("Поиск недоступен во время редактирования.");
+      setNotice(t("schedule.search.edit_mode"));
     }
     syncUiState();
   }
@@ -464,7 +465,7 @@
     if (isEditModeActive()) {
       state.query = "";
       state.isOpen = false;
-      setNotice("Поиск недоступен во время редактирования.");
+      setNotice(t("schedule.search.edit_mode"));
       syncUiState();
       queueLayoutRefresh();
       return;
@@ -1071,7 +1072,7 @@
     state.emptyState.id = "schedgen-search-empty-state";
     state.emptyState.className = "schedule-search-empty-state";
     state.emptyState.setAttribute("aria-live", "polite");
-    state.emptyState.textContent = "Ничего не найдено";
+    state.emptyState.textContent = t("schedule.search.nothing");
 
     anchor = document.querySelector(".schedule-container");
     if (anchor && anchor.parentNode) {
@@ -1171,8 +1172,8 @@
     }
     if (hasSearchTokens()) {
       return state.lastMatchCount > 0
-        ? "Совпадений: " + String(state.lastMatchCount)
-        : "Ничего не найдено";
+        ? t("schedule.search.matches", { count: String(state.lastMatchCount) })
+        : t("schedule.search.nothing");
     }
     return "";
   }

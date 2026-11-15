@@ -656,7 +656,7 @@
                 container,
                 rowMap,
                 maxRow,
-                "Все дни скрыты для здания " + getBuildingName(container) + "."
+                t("schedule.compact.all_days_hidden", { building: getBuildingName(container) })
             );
             return;
         }
@@ -675,7 +675,7 @@
                 container,
                 rowMap,
                 maxRow,
-                "Нет занятий для выбранных дней и текущего фильтра в здании " + getBuildingName(container) + "."
+                t("schedule.compact.no_lessons", { building: getBuildingName(container) })
             );
             return;
         }

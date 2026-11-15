@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installI18n } = require('./i18n_shim');
 const { createDom } = require('./dom_shim');
 
 const started = performance.now();
@@ -46,6 +47,7 @@ function page(globals) {
         ...globals,
     });
     context.window = context;
+    installI18n(context); // the Russian texts of the pages (gear_xls/i18n)
     const load = file => vm.runInContext(fs.readFileSync(path.join(root, 'gear_xls', file), 'utf8'), context, { filename: file });
     return { ...dom, context, load };
 }

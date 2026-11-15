@@ -55,7 +55,7 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
             console.warn(`Не найден контейнер расписания для здания ${building}`);
         }
 
-        columns.push(`<option value="__new__" ${isNewRoomSelected ? 'selected' : ''}>+ Новый кабинет...</option>`);
+        columns.push(`<option value="__new__" ${isNewRoomSelected ? 'selected' : ''}>+ ${tHtml('dialogs.create.new_room_option')}</option>`);
         
         return columns.join('');
     }
@@ -96,62 +96,62 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
     // Добавляем поле для ручного ввода цвета
     colorPickerHTML += '<div class="custom-color">';
     colorPickerHTML += '<input type="color" id="custom-color-picker" value="#FFFBD3">';
-    colorPickerHTML += '<input type="text" id="color-value" value="#FFFBD3" placeholder="#RRGGBB или RGB(r,g,b)">';
+    colorPickerHTML += '<input type="text" id="color-value" value="#FFFBD3" placeholder="' + tHtml('dialogs.color.placeholder') + '">';
     colorPickerHTML += '</div>';
     
     // Создаем HTML диалогового окна
     var dialogHTML = `
         <div class="edit-dialog" onclick="event.stopPropagation();">
-            <h3>Создание нового занятия</h3>
+            <h3>${tHtml('dialogs.create.title')}</h3>
             <form id="create-form">
                 <label>
-                    Здание:
+                    ${tHtml('dialogs.field.building')}
                     <select id="new-building" required>
                         ${buildingOptions}
                     </select>
                 </label>
                 <label>
-                    День:
+                    ${tHtml('dialogs.field.day')}
                     <select id="new-day" required>
                         ${daysOptions}
                     </select>
                 </label>
                 <label>
-                    Колонка:
+                    ${tHtml('dialogs.field.column')}
                     <select id="new-column">
                         ${getColumnsForDayAndBuilding(initialDay, initialBuilding)}
                     </select>
                 </label>
                 <label>
-                    Предмет:
-                    <input type="text" id="new-subject" required placeholder="Математика">
+                    ${tHtml('dialogs.field.subject')}
+                    <input type="text" id="new-subject" required placeholder="${tHtml('dialogs.create.subject_example')}">
                 </label>
                 <label>
-                    Преподаватель:
-                    <input type="text" id="new-teacher" placeholder="Иванов И.И.">
+                    ${tHtml('dialogs.field.teacher')}
+                    <input type="text" id="new-teacher" placeholder="${tHtml('dialogs.create.teacher_example')}">
                 </label>
                 <label>
-                    Группа/Ученики:
-                    <input type="text" id="new-students" placeholder="10А">
+                    ${tHtml('dialogs.field.students')}
+                    <input type="text" id="new-students" placeholder="${tHtml('dialogs.create.students_example')}">
                 </label>
                 <label>
-                    Кабинет:
+                    ${tHtml('dialogs.field.room')}
                     <input type="text" id="new-room" placeholder="305">
-                    <small id="new-room-hint" class="room-hint">Введите название нового кабинета</small>
+                    <small id="new-room-hint" class="room-hint">${tHtml('dialogs.create.new_room_hint')}</small>
                 </label>
                 <label>
-                    Время (ЧЧ:ММ-ЧЧ:ММ):
+                    ${tHtml('dialogs.create.time')}
                     <input type="text" id="new-time" value="${getTimeByRow(preselectedRow || 0)}" 
                            pattern="[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}" 
-                           placeholder="09:00-10:30" title="Формат: ЧЧ:ММ-ЧЧ:ММ" required>
+                           placeholder="09:00-10:30" title="${tHtml('dialogs.time.format_title')}" required>
                 </label>
                 <label>
-                    Цвет фона:
+                    ${tHtml('dialogs.field.color')}
                     ${colorPickerHTML}
                 </label>
                 <div class="button-row">
-                    <button type="button" id="cancel-create">Отмена</button>
-                    <button type="submit">Создать</button>
+                    <button type="button" id="cancel-create">${tHtml('common.action.cancel')}</button>
+                    <button type="submit">${tHtml('dialogs.create.submit')}</button>
                 </div>
             </form>
         </div>
@@ -357,7 +357,7 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
     function setRoomInputMode(isNewRoomMode, shouldFocusRoom) {
         if (isNewRoomMode) {
             roomInput.value = '';
-            roomInput.placeholder = 'Введите новый кабинет';
+            roomInput.placeholder = t('dialogs.create.new_room_placeholder');
             roomInput.classList.add('new-room-highlight');
             roomHint.classList.add('active');
             
@@ -509,13 +509,13 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
 
             // Валидируем кабинет до отправки
             if (!trimmedRoom) {
-                alert('Пожалуйста, введите название кабинета');
+                alert(t('dialogs.room.required'));
                 roomInput.focus();
                 return;
             }
             
             if (/[<>&"']/.test(trimmedRoom)) {
-                alert('Название кабинета содержит недопустимые символы: < > & " \'');
+                alert(t('dialogs.room.invalid_chars'));
                 roomInput.focus();
                 roomInput.select();
                 return;
@@ -526,14 +526,14 @@ function openCreateBlockDialog(e, preselectedDay, preselectedCol, preselectedRow
             var timeMatch = timeRange.match(timeRegex);
             
             if (!timeMatch) {
-                alert('Пожалуйста, введите время в формате ЧЧ:ММ-ЧЧ:ММ');
+                alert(t('dialogs.time.format'));
                 return;
             }
             
             // Проверяем формат цвета
             if (!/^#[0-9A-F]{6}$/i.test(backgroundColor) && 
                 !/^rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)$/i.test(backgroundColor)) {
-                alert('Пожалуйста, введите корректный цвет в формате #RRGGBB или RGB(r,g,b)');
+                alert(t('dialogs.color.invalid'));
                 return;
             }
             

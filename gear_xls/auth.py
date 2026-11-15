@@ -13,6 +13,7 @@ PROJECT_ROOT = os.path.dirname(THIS_DIR)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from gear_xls import i18n
 from gear_xls.runtime_paths import get_secret_key_path, get_users_json_path
 
 
@@ -101,11 +102,13 @@ def role_required(*roles):
 
 
 def current_user() -> dict:
-    """The session user; projects: keys of the project bookings a project_lead may change."""
+    """The session user; projects: keys of the project bookings a project_lead may change;
+    lang: the language of the interface (a session without it is Russian)."""
     projects = session.get("projects")
     return {
         "login": session.get("login"),
         "display_name": session.get("display_name"),
         "role": session.get("role"),
         "projects": list(projects) if isinstance(projects, list) else [],
+        "lang": i18n.normalize(session.get("lang")),
     }
