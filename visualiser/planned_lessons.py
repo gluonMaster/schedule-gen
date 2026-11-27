@@ -13,9 +13,10 @@ import unicodedata
 PLANNED_GROUP = 'Der Kurs befindet sich in der Planung'
 _PLANNED_PREFIX = PLANNED_GROUP.casefold()
 
-# Target path, German and Russian line of the card's link.
-_TRIAL_CTA = ('probestunde', 'Probestunde anfragen /', 'Запросить пробное')
-_WAITLIST_CTA = ('warteliste', 'Auf die Warteliste /', 'В лист ожидания')
+# Target path, German and Russian line of the card's link; the page shows the line of its
+# language (public_ui/schedule_ui.js), both lines without a script.
+_TRIAL_CTA = ('probestunde', 'Probestunde anfragen', 'Запросить пробное')
+_WAITLIST_CTA = ('warteliste', 'Auf die Warteliste', 'В лист ожидания')
 
 
 def _clean(group):

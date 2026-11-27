@@ -160,7 +160,7 @@ def _html_block(group):
 
 def test_html_block_shows_age_next_to_group_and_keeps_group_attribute():
     block = _html_block("Kunst Di 3A")
-    assert '<div class="lesson-group">Kunst Di 3A <span class="lesson-age">· ab 7J</span></div>' in block
+    assert '<div class="lesson-group">Kunst Di 3A <span class="lesson-age" data-age-from="7">· ab 7J</span></div>' in block
     assert 'data-group="Kunst Di 3A"' in block
 
     mixed = _html_block("Kunst Fr 6D+8B")

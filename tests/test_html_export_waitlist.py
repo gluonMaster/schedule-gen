@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "visualiser"))
 import enhanced_export_manager_html as html_export  # noqa: E402
+import trial_intake_status  # noqa: E402
 from planned_lessons import is_planned_group, planned_display_group  # noqa: E402
 
 ORIGIN = "https://portal.example.test"
@@ -60,6 +61,15 @@ class Manager(html_export.HtmlExportMixin):
         self.blocks_per_page = self.max_pages_per_column = 50
 
 
+@pytest.fixture(autouse=True)
+def offline_portal(monkeypatch):
+    """No network: the portal does not answer, so every card keeps its button."""
+    def refuse(origin):
+        raise OSError("offline test")
+    monkeypatch.setattr(trial_intake_status, "fetch_catalog", refuse)
+    monkeypatch.setattr(trial_intake_status, "_answers", {})
+
+
 def export(tmp_path, cta_enabled):
     (tmp_path / "config.json").write_text(json.dumps(
         {"trial_intake": {"portal_origin": ORIGIN, "cta_enabled": cta_enabled}}), encoding="utf-8")
@@ -77,7 +87,7 @@ def cards(html):
         link = re.search(r'<a class="trial-intake-link".*</a>', block)
         result[re.search(r'data-lesson-id="([0-9a-f]{64})"', block)[1]] = (
             re.search(r'data-group="([^"]*)"', block)[1],
-            re.search(r'<div class="lesson-group">([^<]*?) ?(?:<span|</div>)', block)[1],
+            re.search(r'<div class="lesson-group"[^>]*>([^<]*?) ?(?:<span|</div>)', block)[1],
             link[0] if link else None)
     return result
 
@@ -118,11 +128,11 @@ def test_planned_cards_link_to_the_waitlist_and_keep_their_ids(tmp_path):
         if is_planned_group(model["group"]):
             assert shown == PLANNED
             assert link == (f'<a class="trial-intake-link" href="{ORIGIN}/warteliste?lesson={model["id"]}">'
-                            '<span class="cta-de">Auf die Warteliste /</span><span class="cta-ru">В лист ожидания</span></a>')
+                            '<span class="cta-de">Auf die Warteliste</span><span class="cta-ru">В лист ожидания</span></a>')
         else:
             assert shown == model["group"]
             assert link == (f'<a class="trial-intake-link" href="{ORIGIN}/probestunde?lesson={model["id"]}">'
-                            '<span class="cta-de">Probestunde anfragen /</span><span class="cta-ru">Запросить пробное</span></a>')
+                            '<span class="cta-de">Probestunde anfragen</span><span class="cta-ru">Запросить пробное</span></a>')
     assert sum(is_planned_group(model["group"]) for model in models) == 3
     assert catalog(html) == {"version": 1, "lessons": models}
 

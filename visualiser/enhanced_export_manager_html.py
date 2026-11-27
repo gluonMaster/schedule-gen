@@ -14,8 +14,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from datetime import datetime
 from lesson_label_utils import class_age_label, get_lesson_type, label_text_or_empty, should_show_subject_line
-from planned_lessons import planned_display_group, trial_intake_link_html
+from planned_lessons import planned_display_group
 from booking_html import booking_styles, dates_lines, is_booking, project_block_html
+import public_schedule_ui as public_ui
 
 ORGANIZATION_NAME = 'Kinder- und Elternzentrum "KOLIBRI" e.V.'
 WEEKDAYS = {day: index for index, day in enumerate(('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'), 1)}
@@ -114,11 +115,12 @@ class HtmlExportMixin:
         """
         try:
             cta_enabled, portal_origin = trial_intake_settings()
+            page = public_ui.PageContext(self.schedule_by_day, cta_enabled, portal_origin)
             catalog = {}
             # Создаем HTML-документ
             html = []
             html.append('<!DOCTYPE html>')
-            html.append('<html lang="ru">')
+            html.append('<html lang="de">')
             html.append('<head>')
             html.append('    <meta charset="UTF-8">')
             html.append('    <meta name="viewport" content="width=device-width, initial-scale=1.0">')
@@ -146,16 +148,6 @@ class HtmlExportMixin:
                 --border-radius: 10px;
                 --lesson-height: 130px;
                 --lesson-min-width: 200px;
-            }
-
-            @media (prefers-color-scheme: dark) {
-                :root {
-                    --primary-color: #6d8fc9;
-                    --text-color: #f0f0f0;
-                    --bg-color: #121212;
-                    --header-bg: #1e1e1e;
-                    --card-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
-                }
             }
 
             * {
@@ -314,33 +306,6 @@ class HtmlExportMixin:
                 }
             }
 
-            /* Кнопка переключения темной/светлой темы */
-            .theme-toggle {
-                position: fixed;
-                top: 20px;
-                right: 20px;
-                background: var(--primary-color);
-                color: white;
-                border: none;
-                border-radius: 50%;
-                width: 40px;
-                height: 40px;
-                cursor: pointer;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                font-size: 1.2rem;
-                box-shadow: var(--card-shadow);
-                z-index: 100;
-            }
-
-            /* Скрываем элемент для печати */
-            @media print {
-                .theme-toggle {
-                    display: none;
-                }
-            }
-
             /* Visual indicator for non-group lessons */
             .lesson-block[data-lesson-type="individual"],
             .lesson-block[data-lesson-type="nachhilfe"],
@@ -359,16 +324,15 @@ class HtmlExportMixin:
             }
             ''')
             html.extend(booking_styles(self.schedule_by_day))
+            html.append(public_ui.styles())
             html.append('    </style>')
             html.append('</head>')
             html.append('<body>')
 
-            # Кнопка переключения темы
-            html.append('    <button class="theme-toggle" id="themeToggle">🌓</button>')
-
-            # Заголовок
-            html.append(f'    <h1>{title}</h1>')
+            # Заголовок; под ним скрипт строит переключатель языка, поиск и фильтры
+            html.append(f'    <h1{public_ui.title_attribute(title)}>{title}</h1>')
             html.append(f'    <p class="organization-name">{html_lib.escape(ORGANIZATION_NAME)}</p>')
+            html.append(public_ui.TOOLBAR)
 
             # Контейнер расписания
             html.append('    <div class="schedule-wrapper">')
@@ -386,17 +350,17 @@ class HtmlExportMixin:
                     sc_count = subcolumn_count[day]
                     for sc_idx, subcolumn in enumerate(day_subcolumns[day]):
                         html.append('        <div class="day-column">')
-                        html.append(f'            <div class="day-header">{day_name} ({sc_idx+1}/{sc_count})</div>')
+                        html.append(public_ui.day_header(day, day_name, f'{sc_idx+1}/{sc_count}'))
 
                         # Добавляем блоки для этого подстолбца
                         for lesson in subcolumn:
-                            html.append(self._generate_lesson_block_html(lesson, day, catalog, cta_enabled, portal_origin))
+                            html.append(self._generate_lesson_block_html(lesson, day, catalog, cta_enabled, portal_origin, page))
 
                         html.append('        </div>')
                 else:
                     # Обычный день без подстолбцов
                     html.append('        <div class="day-column">')
-                    html.append(f'            <div class="day-header">{day_name}</div>')
+                    html.append(public_ui.day_header(day, day_name))
 
                     # Добавляем блоки занятий для текущего дня
                     if day in self.schedule_by_day:
@@ -406,7 +370,7 @@ class HtmlExportMixin:
                         lessons = sorted(lessons, key=lambda x: x['start_time_mins'])
 
                         for lesson in lessons:
-                            html.append(self._generate_lesson_block_html(lesson, day, catalog, cta_enabled, portal_origin))
+                            html.append(self._generate_lesson_block_html(lesson, day, catalog, cta_enabled, portal_origin, page))
 
                     html.append('        </div>')
 
@@ -417,74 +381,9 @@ class HtmlExportMixin:
             catalog_json = json.dumps({'version': 1, 'lessons': list(catalog.values())}, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
             html.append(f'    <script type="application/json" id="trial-intake-catalog">{catalog_json}</script>')
 
-            # Добавляем информацию о дате создания
-            html.append(f'    <div class="footer">Создано: {datetime.now().strftime("%d.%m.%Y %H:%M")}</div>')
-
-            # JavaScript для переключения темы
-            html.append('''
-            <script>
-                document.addEventListener('DOMContentLoaded', function() {
-                    const themeToggle = document.getElementById('themeToggle');
-                    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-
-                    // Установка начальной темы на основе системных предпочтений
-                    if (prefersDark) {
-                        document.documentElement.classList.add('dark-theme');
-                    }
-
-                    // Обработчик для кнопки переключения темы
-                    themeToggle.addEventListener('click', function() {
-                        document.documentElement.classList.toggle('dark-theme');
-
-                        if (document.documentElement.classList.contains('dark-theme')) {
-                            document.documentElement.style.setProperty('--text-color', '#f0f0f0');
-                            document.documentElement.style.setProperty('--bg-color', '#121212');
-                            document.documentElement.style.setProperty('--header-bg', '#1e1e1e');
-                        } else {
-                            document.documentElement.style.setProperty('--text-color', '#333');
-                            document.documentElement.style.setProperty('--bg-color', '#fff');
-                            document.documentElement.style.setProperty('--header-bg', '#f3f4f6');
-                        }
-                    });
-
-                    // Добавляем возможность фильтрации по группе/преподавателю (простой поиск)
-                    const scheduleContainer = document.querySelector('.schedule-container');
-                    const title = document.querySelector('h1');
-
-                    const searchBox = document.createElement('input');
-                    searchBox.type = 'text';
-                    searchBox.placeholder = 'Suche nach Fach, Gruppe oder Lehrer(in)....';
-                    searchBox.style.display = 'block';
-                    searchBox.style.margin = '0 auto 20px';
-                    searchBox.style.padding = '8px 12px';
-                    searchBox.style.borderRadius = '5px';
-                    searchBox.style.border = '1px solid #ddd';
-                    searchBox.style.width = '90%';
-                    searchBox.style.maxWidth = '400px';
-
-                    title.after(searchBox);
-
-                    searchBox.addEventListener('input', function(e) {
-                        const query = e.target.value.toLowerCase();
-                        const lessonBlocks = document.querySelectorAll('.lesson-block');
-
-                        lessonBlocks.forEach(block => {
-                            const subjectElement = block.querySelector('.lesson-subject');
-                            const subject = subjectElement ? subjectElement.textContent.toLowerCase() : '';
-                            const group = block.querySelector('.lesson-group').textContent.toLowerCase();
-                            const teacher = block.querySelector('.lesson-teacher').textContent.toLowerCase();
-                            const location = block.querySelector('.lesson-location').textContent.toLowerCase();
-
-                            if (subject.includes(query) || group.includes(query) || teacher.includes(query) || location.includes(query)) {
-                                block.style.display = 'flex';
-                            } else {
-                                block.style.display = 'none';
-                            }
-                        });
-                    });
-                });
-            </script>
-            ''')
+            # Дата создания; поиск, фильтры и перевод — public_ui/schedule_ui.js
+            html.append(public_ui.footer(datetime.now().strftime('%d.%m.%Y %H:%M')))
+            html.append(public_ui.script())
 
             html.append('</body>')
             html.append('</html>')
@@ -555,7 +454,8 @@ class HtmlExportMixin:
 
         return day_subcolumns, subcolumn_count
 
-    def _generate_lesson_block_html(self, lesson, day=None, catalog=None, cta_enabled=False, portal_origin=''):
+    def _generate_lesson_block_html(self, lesson, day=None, catalog=None, cta_enabled=False, portal_origin='',
+                                    page=None):
         """
         Генерирует HTML-код для блока занятия с улучшенным форматированием
 
@@ -649,9 +549,13 @@ class HtmlExportMixin:
         )
         if model:
             data_attributes += f' data-lesson-id="{model["id"]}"'
+        page = page or public_ui.PageContext({}, False, '')
+        full = page.is_full(model)  # портал: группа укомплектована
+        data_attributes += page.card_attributes(day, model, full)
         # Возраст только отображается: group входит в data-lesson-id и ссылки пробных уроков
         age_label = class_age_label(group_name)
         group_name = planned_display_group(group_name)  # только подпись: data-group и ID — из исходной группы
+        group_i18n = public_ui.group_attribute(group_name)
         # Здание рядом с номером комнаты остаётся коротким маркером Kolibri/Villa,
         # полное название учреждения стоит один раз в шапке документа.
         group_name, teacher_name, room_name, start_time, end_time, building_name = map(
@@ -665,17 +569,17 @@ class HtmlExportMixin:
 
         # Формируем HTML для блока занятия с улучшенным дизайном
         block_html.append(f'            <div class="lesson-block" {data_attributes} style="background-color: {bg_color}; border-color: {border_color}; color: {text_color};{cta_style}">')
+        block_html.extend(filter(None, [public_ui.badge_line(model)]))
         block_html.append(f'                <div class="lesson-time">{start_time}-{end_time}</div>')
         block_html.extend(dates_lines(lesson))
         if should_show_subject_line(lesson):
             subject_html = html_lib.escape(subject_val, quote=True)
             block_html.append(f'                <div class="lesson-subject">{subject_html}</div>')
-        age_html = f' <span class="lesson-age">· {age_label}</span>' if age_label else ''
-        block_html.append(f'                <div class="lesson-group">{group_name}{age_html}</div>')
+        block_html.append(f'                <div class="lesson-group"{group_i18n}>{group_name}{public_ui.age_span(age_label)}</div>')
         block_html.append(f'                <div class="lesson-teacher">{teacher_name}</div>')
         block_html.append(f'                <div class="lesson-location">{room_name}, {building_name}</div>')
         if model and cta_enabled:
-            block_html.append('                ' + trial_intake_link_html(portal_origin, model))
+            block_html.append('                ' + public_ui.cta_html(portal_origin, model, full))
         block_html.append('            </div>')
 
         return '\n'.join(block_html)
