@@ -37,6 +37,8 @@ PORTAL_AGE_CASES = [
     ("Kunst", "Kunst Fr 6D+8B", (10, 13)),
     ("Kunst", "Kunst Sa 4B+10D", (8, 15)),
     ("Deutsch", "Deutsch Mo ab 9J", (9, None)),
+    # A range of classes spans both grades, like joint classes (owner 2026-12-07).
+    ("Deutsch", "Deutsch 3-4Kl Mo", (7, 9)),
     ("Schach", "Schach Sa C", (5, None)),
     ("Gitarre", "Gitarre E Di", (10, None)),
     ("Orchester", "Orchester Sa", (6, None)),
@@ -55,6 +57,9 @@ PORTAL_AGE_CASES = [
     ("2 E", PLANNED, (6, 7)),
     ("1 A", PLANNED + " 1", (5, 6)),
     ("12 B", PLANNED, (16, 17)),
+    # A range of classes in the subject of a planned card, not only its last grade.
+    ("Deutsch 3-4Kl", PLANNED, (7, 9)),
+    ("Deutsch 3 - 4 Kl", PLANNED, (7, 9)),
     ("English1", PLANNED + "2", (6, None)),
     ("Baby 2", PLANNED, (1, 3)),
     ("1 E", PLANNED, (5, 6)),
@@ -87,7 +92,8 @@ def test_the_filter_closes_open_ranges_of_childrens_groups():
                ("Mo", "Deutsch 3-4Kl", "Deutsch Mo ab 9J"), ("Fr", "Deutsch", "Deutsch ab 4J Fr"),
                ("Sa", "Schach", "Schach Sa C"), ("Mo", "Gitarre", "Gitarre A Mo"), ("Mi", "Kunst", "Kunst Mi"),
                ("Mo", "Soroban-Abacus", "Mathe ab 6J"), ("Sa", "Tanz", "Tanz Sa 14-18J"), ("Di", "Russisch", "3A"),
-               ("Sa", "Kunst", "Kunst Sa StudioO"), ("Mo", "Deutsch", "Deutsch ab 16J")]
+               ("Sa", "Kunst", "Kunst Sa StudioO"), ("Mo", "Deutsch", "Deutsch ab 16J"),
+               ("Mo", "Deutsch 3-4Kl", PLANNED)]
     assert filter_age_ranges(lessons) == {
         ("Mo", "Theater", "Theater ab 11J"): (11, 16),  # below the next group of the day
         ("Mo", "Theater", "Theater ab 17J"): (17, None),  # adults
@@ -95,7 +101,7 @@ def test_the_filter_closes_open_ranges_of_childrens_groups():
         ("Mi", "Tanz", "Tanz Mi ab 7J"): (7, 11),
         ("Mi", "Tanz", "Tanz Mi ab 12J"): (12, 16),
         ("Sa", "Tanz", "Tanz Sa ab 10J"): (10, 14),
-        ("Mo", "Deutsch 3-4Kl", "Deutsch Mo ab 9J"): (9, 10),  # German classes 3-4: 8-10
+        ("Mo", "Deutsch 3-4Kl", "Deutsch Mo ab 9J"): (9, 9),  # classes 3-4: 7-9 (owner 2026-12-07)
         ("Fr", "Deutsch", "Deutsch ab 4J Fr"): (4, 8),
         ("Sa", "Schach", "Schach Sa C"): (5, 17),
         ("Mo", "Gitarre", "Gitarre A Mo"): (10, 17),
@@ -105,6 +111,7 @@ def test_the_filter_closes_open_ranges_of_childrens_groups():
         ("Di", "Russisch", "3A"): (7, 8),
         ("Sa", "Kunst", "Kunst Sa StudioO"): None,
         ("Mo", "Deutsch", "Deutsch ab 16J"): (16, None),
+        ("Mo", "Deutsch 3-4Kl", PLANNED): (7, 9),  # the planned card: its subject alone
     }
 
 

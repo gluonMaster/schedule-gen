@@ -20,6 +20,8 @@ _SINGLE = re.compile(r'(?<![0-9-])([0-9]{1,2})J(?![a-z])', re.ASCII)  # "4J Log"
 _CLASS = re.compile(r'(?<![0-9A-Za-z])(1[0-2]|[1-9])(?:[A-E]|Kl)(?![A-Za-z])', re.ASCII)
 # A planned class can stand in the subject field, spelled with a space: "2 E".
 _SUBJECT_CLASS = re.compile(r'(?<![0-9A-Za-z])(1[0-2]|[1-9]) ?(?:[A-E]|Kl)(?![A-Za-z])', re.ASCII)
+# A range of classes, grades 3 to 4: "Deutsch 3-4Kl", "3 - 4 Kl" (owner decision 2026-12-07).
+_CLASS_RANGE = re.compile(r'(?<![0-9A-Za-z])(1[0-2]|[1-9]) ?- ?(1[0-2]|[1-9]) ?Kl(?![A-Za-z])', re.ASCII)
 _JAHRIGE = re.compile(r'(?<![0-9])([0-9]{1,2}) ?-?J(?:ahrige|ährige|aehrige)', re.IGNORECASE)
 
 # (min, max); max None: no upper limit. The owner's ages of subjects without one in the name.
@@ -56,7 +58,8 @@ def _named(text, classes=_CLASS):
     match = _SINGLE.search(text)
     if match:
         return int(match[1]), int(match[1])
-    grades = [int(grade) for grade in classes.findall(text)]
+    grades = [int(grade) for pair in _CLASS_RANGE.findall(text) for grade in pair]
+    grades += [int(grade) for grade in classes.findall(text)]
     if grades:
         return min(grades) + 4, max(grades) + 5
     return None
@@ -93,8 +96,6 @@ def lesson_age_range(subject, group):
 ADULT_FROM = 16   # "ab 16J" and older: adults too, no upper bound
 NAMED_SPAN = 4    # "ab NJ" without a next group or a hint of the subject: N to N + 4
 SCHOOL_MAX = 17   # an owner minimum without a name ("Schach" 5+, "Gitarre" 10+): up to 17
-_KL_RANGE = re.compile(r'(?<![0-9])([0-9]{1,2}) ?- ?([0-9]{1,2}) ?Kl(?![a-z])')  # "Deutsch 3-4Kl"
-_KL = re.compile(r'(?<![0-9-])([0-9]{1,2}) ?Kl(?![a-z])')
 
 
 def _direction(group):
@@ -104,12 +105,8 @@ def _direction(group):
 
 
 def _subject_hint(subject):
-    """The age a subject states itself: German school classes ("3-4Kl": 8-10), an age, a class."""
-    subject = _nfc(subject)
-    match = _KL_RANGE.search(subject) or _KL.search(subject)
-    if match:
-        return int(match[1]) + 5, int(match[match.lastindex]) + 6
-    return _named(subject, _SUBJECT_CLASS)
+    """The age a subject states itself, read as the portal reads classes ("3-4Kl": 7-9)."""
+    return _named(_nfc(subject), _SUBJECT_CLASS)
 
 
 def filter_age_ranges(lessons):
@@ -117,7 +114,7 @@ def filter_age_ranges(lessons):
 
     The portal's range, with an upper bound where it has none and the group is not for adults:
     - "ab NJ" in the group name ends at the upper bound its subject states ("Deutsch 3-4Kl" with
-      "ab 9J": 9-10);
+      "ab 9J": 9-9, the classes 3-4 end at 9);
     - otherwise below the next "ab MJ" group of the same direction (first word of the name) on
       the same day ("Theater ab 11J" and "ab 17J": 11-16);
     - otherwise after NAMED_SPAN years;
