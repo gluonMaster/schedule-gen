@@ -20,6 +20,7 @@ memory/
 
 # Local/private configuration and secrets
 config.json
+tools/netlify_publish/config.ini
 .env
 .env.*
 !.env.example
