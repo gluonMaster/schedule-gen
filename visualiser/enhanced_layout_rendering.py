@@ -4,7 +4,8 @@
 """
 
 from color_manager import get_group_color, get_building_color, get_text_color
-from lesson_label_utils import format_pdf_group_label, label_text_or_empty, should_show_subject_line
+from lesson_label_utils import (format_pdf_group_label, label_text_or_empty, lesson_language_note,
+                                should_show_subject_line)
 
 
 class BlockRenderingMixin:
@@ -61,10 +62,11 @@ class BlockRenderingMixin:
         pdf_lesson = dict(lesson, group=group_val_pdf)
         has_subject_line = should_show_subject_line(pdf_lesson)
 
-        if has_subject_line:
-            font_size = min(9, height / 7)
-        else:
-            font_size = min(10, height / 6)
+        language_note = lesson_language_note(lesson)
+
+        # Кроме четырёх обязательных строк: предмет и язык занятий
+        extra_lines = int(has_subject_line) + int(bool(language_note))
+        font_size = min(10 - extra_lines, height / (6 + extra_lines))
         line_height = font_size + 1
         
         # Рисуем время занятия
@@ -85,6 +87,11 @@ class BlockRenderingMixin:
         group_text = self.truncate_text(group_val_pdf, max_width, font_name, font_size + 1, canvas)
         canvas.drawCentredString(center_x, text_y - current_line * line_height, group_text)
         current_line += 1
+
+        if language_note:
+            canvas.setFont(font_name, font_size)
+            canvas.drawCentredString(center_x, text_y - current_line * line_height, language_note)
+            current_line += 1
         
         # Рисуем преподавателя
         canvas.setFont(font_name, font_size)

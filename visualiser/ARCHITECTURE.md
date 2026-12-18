@@ -53,6 +53,9 @@ teacher_exporter.py → per-teacher PDF/HTML files
 | `group_exporter.py` | Per-group schedule PDF | 133 |
 | `teacher_exporter.py` | Per-teacher schedule PDF | 133 |
 
+Theatre groups (subject `Theater…`) carry the line "auf Russisch" in the HTML and the main PDF
+(`lesson_label_utils.lesson_language_note`); the HTML translates it and its search ignores it.
+
 ## Configuration
 Via project-root `config.json`:
 ```json

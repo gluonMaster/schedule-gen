@@ -39,6 +39,7 @@
             newTitle: 'Nur neue Gruppen zeigen, für die wir gerade Anmeldungen sammeln',
             newBadge: 'Neue Gruppe',
             planned: 'Der Kurs befindet sich in der Planung',
+            inRussian: 'auf Russisch',
             ageFrom: function (n) { return 'ab ' + n + 'J'; },
             count: function (n) { return n === 1 ? '1 Kurs' : n + ' Kurse'; },
             none: 'Keine passenden Kurse gefunden.',
@@ -68,6 +69,7 @@
             newTitle: 'Показать только новые группы, в которые сейчас идёт набор',
             newBadge: 'Новая группа',
             planned: 'Курс в планировании',
+            inRussian: 'на русском',
             ageFrom: function (n) { return 'от ' + n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'года' : 'лет'); },
             count: function (n) { return n + ' ' + plural(n, 'занятие', 'занятия', 'занятий'); },
             none: 'Подходящих занятий не найдено.',
@@ -152,6 +154,14 @@
         return subjects;
     }
 
+    // The text of a card for the search, without the language line of the theatre groups:
+    // "russisch" finds the Russian lessons only.
+    function cardText(node) {
+        var copy = node.cloneNode(true);
+        qsa('.lesson-language', copy).forEach(function (line) { line.parentNode.removeChild(line); });
+        return copy.textContent;
+    }
+
     var subjects = readSubjects();
     var cards = qsa('.lesson-block').map(function (node) {
         var column = node.closest('.day-column');
@@ -162,7 +172,7 @@
         var extra = [node.getAttribute('data-group'), subjects[id], day, (DAYS[day] || []).join(' ')];
         if (planned) extra.push('neu neue gruppe planung новая группа набор');
         if (closed) extra.push('belegt укомплектована');
-        var hay = words(node.textContent + ' ' + extra.join(' '));
+        var hay = words(cardText(node) + ' ' + extra.join(' '));
         var more = SYNONYMS.filter(function (rule) { return rule[0].test(hay); }).map(function (rule) { return rule[1]; });
         if (more.length) hay += words(more.join(' ')).slice(1);
         return {

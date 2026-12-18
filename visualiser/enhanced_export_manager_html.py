@@ -576,6 +576,7 @@ class HtmlExportMixin:
             subject_html = html_lib.escape(subject_val, quote=True)
             block_html.append(f'                <div class="lesson-subject">{subject_html}</div>')
         block_html.append(f'                <div class="lesson-group"{group_i18n}>{group_name}{public_ui.age_span(age_label)}</div>')
+        block_html.extend(filter(None, [public_ui.language_line(lesson)]))
         block_html.append(f'                <div class="lesson-teacher">{teacher_name}</div>')
         block_html.append(f'                <div class="lesson-location">{room_name}, {building_name}</div>')
         if model and cta_enabled:

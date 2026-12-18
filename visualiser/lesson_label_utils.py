@@ -167,6 +167,16 @@ def should_show_subject_line(lesson):
     return not group_name_contains_subject(subject, lesson.get("group"))
 
 
+def lesson_language_note(lesson):
+    """
+    Return the language line of a group card, or ''. Theatre groups are taught in Russian,
+    which their names do not say.
+    """
+    if get_lesson_type(lesson) == "group" and normalize_label_text(lesson.get("subject")).startswith("theater"):
+        return "auf Russisch"
+    return ""
+
+
 def should_prefix_russisch_to_group(subject, group):
     """
     Return True when a PDF group label should be shown as 'Russisch <group>'.

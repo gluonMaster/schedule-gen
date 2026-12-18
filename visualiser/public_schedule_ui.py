@@ -14,7 +14,7 @@ import unicodedata
 from pathlib import Path
 
 from lesson_age import filter_age_ranges
-from lesson_label_utils import get_lesson_type, label_text_or_empty
+from lesson_label_utils import get_lesson_type, label_text_or_empty, lesson_language_note
 from planned_lessons import PLANNED_GROUP, is_planned_group, trial_intake_link_html
 from trial_intake_status import closed_key, closed_keys
 
@@ -104,6 +104,12 @@ def group_attribute(shown_group):
     """The planned label ("...Planung", "...Planung.") is translated; other names are data and stay."""
     rest = shown_group[len(PLANNED_GROUP):] if shown_group.startswith(PLANNED_GROUP) else None
     return ' data-i18n="planned"' if rest is not None and re.fullmatch(r'[\s.!…]*', rest) else ''
+
+
+def language_line(lesson):
+    """The line "auf Russisch" of a theatre card, or ''. The search of the page leaves it out."""
+    note = lesson_language_note(lesson)
+    return f'                <div class="lesson-language" data-i18n="inRussian">{_escape(note)}</div>' if note else ''
 
 
 def age_span(age_label):

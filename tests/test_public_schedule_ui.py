@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "visualiser"))
 import enhanced_export_manager_html as html_export  # noqa: E402
 import trial_intake_status  # noqa: E402
 from lesson_age import filter_age_ranges, lesson_age_range  # noqa: E402
+from lesson_label_utils import lesson_language_note  # noqa: E402
 
 ORIGIN = "https://portal.example.test"
 PLANNED = "Der Kurs befindet sich in der Planung"
@@ -125,7 +126,8 @@ SCHEDULE = {
     "Di": [lesson("Russisch", "3J Russisch", "16:00", "16:45"),
            lesson("3Jahrige Di neu", PLANNED + ".", "16:00", "16:45", "2.09"),
            lesson("Russisch", "3A", "16:50", "18:05")],
-    "Sa": [lesson("Kunst", "Kunst Sa StudioO", "13:00", "14:30")],
+    "Sa": [lesson("Kunst", "Kunst Sa StudioO", "13:00", "14:30"),
+           lesson("Theater", "Theater ab 7J", "14:35", "15:20")],
 }
 
 
@@ -221,6 +223,18 @@ def test_markup_for_the_script(tmp_path):
     assert '<span class="lesson-age" data-age-from="7">· ab 7J</span>' in cards["3A"]
     assert "data-age-min" not in cards["Kunst Sa StudioO"] and "data-planned" not in cards["3A"]
     assert all('data-day="' in card for card in cards.values())
+
+
+def test_theatre_groups_say_that_they_are_in_russian(tmp_path):
+    html = export(tmp_path, OSError("offline"))
+    cards = blocks(html)
+    line = '<div class="lesson-language" data-i18n="inRussian">auf Russisch</div>'
+    assert line in cards["Theater ab 7J"]
+    # The name of the group is the portal's key and stays as it is.
+    assert '<div class="lesson-group">Theater ab 7J</div>' in cards["Theater ab 7J"]
+    assert [group for group, card in cards.items() if "lesson-language" in card] == ["Theater ab 7J"]
+    assert lesson_language_note({"lesson_type": "group", "subject": "Theater", "group": PLANNED}) == "auf Russisch"
+    assert lesson_language_note({"lesson_type": "individual", "subject": "Theater", "group": "A"}) == ""
 
 
 class _Portal(BaseHTTPRequestHandler):
